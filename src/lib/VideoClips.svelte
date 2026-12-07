@@ -9,6 +9,9 @@
   let clips = $state<HistoryRow[]>([]);
   let error = $state("");
 
+  // History lists what is finished or has a file; a job never encoded isn't there yet.
+  const listed = (clip: HistoryRow) => clip.output !== null || ["done", "failed"].includes(clip.status);
+
   async function run(action: () => Promise<void>) {
     error = "";
     try {
@@ -21,17 +24,29 @@
   onMount(() => run(async () => void (clips = await videoClips(videoKey))));
 </script>
 
+{#snippet line(clip: HistoryRow)}
+  {@const state = clipState(clip)}
+  <span class="title">{clip.title || clip.file_name}</span>
+  <span class="line">
+    <span class="length">{formatLength(clip.kept_s)}</span>
+    <span class="state {state.tone}">{state.words}</span>
+  </span>
+{/snippet}
+
 <div class="clips" role="dialog" aria-label="Clips from this video">
   {#each clips as clip (clip.id)}
-    {@const state = clipState(clip)}
-    <div class="clip">
-      <button class="text" aria-label="Open in History: {clip.title || clip.file_name}" onclick={() => onclip(clip.id)}>
-        <span class="title">{clip.title || clip.file_name}</span>
-        <span class="line">
-          <span class="length">{formatLength(clip.kept_s)}</span>
-          <span class="state {state.tone}">{state.words}</span>
-        </span>
-      </button>
+    <div class="clip" class:listed={listed(clip)}>
+      {#if listed(clip)}
+        <button
+          class="text"
+          aria-label="Open in History: {clip.title || clip.file_name}"
+          onclick={() => onclip(clip.id)}
+        >
+          {@render line(clip)}
+        </button>
+      {:else}
+        <span class="text">{@render line(clip)}</span>
+      {/if}
       {#if canPlay(clip)}
         <button
           class="folder"
@@ -80,7 +95,7 @@
     border-radius: 6px;
   }
 
-  .clip:hover {
+  .clip.listed:hover {
     background: var(--raised-2);
   }
 

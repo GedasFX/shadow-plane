@@ -255,6 +255,17 @@ test("a clip not encoded yet reads Waiting with nothing to play or show", async 
   expect(within(list).queryByRole("button", { name: "Show in folder" })).toBeNull();
 });
 
+test("a clip History doesn't list yet is plain text, not a button", async () => {
+  app(vi.fn(), {
+    clips: [clip(1, { title: "Waiting one", status: "pending", output: null, grade: null, size: null })],
+  });
+  await fireEvent.click(await saved());
+  const list = await screen.findByRole("dialog");
+
+  expect(within(list).getByText("Waiting one")).toBeTruthy();
+  expect(within(list).queryByRole("button", { name: /^Open in History/ })).toBeNull();
+});
+
 test("a deleted clip reads Deleted with nothing to play or show", async () => {
   app(vi.fn(), { clips: [clip(1, { deleted: true, size: null })] });
   await fireEvent.click(await saved());
