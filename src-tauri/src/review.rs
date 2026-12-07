@@ -295,8 +295,8 @@ mod tests {
     fn library() -> Connection {
         let conn = db::memory();
         conn.execute_batch(
-            "INSERT INTO source (path, size, modified_ms, duration_s, width, height, fps) VALUES ('PEAK/PEAK 2024.02.20 - 23.46.01.02.DVR.mp4', 500, 1, 60, 2560, 1440, 59.94);
-             INSERT INTO source (path, size, modified_ms, duration_s, width, height, fps) VALUES ('loose.mp4', 700, 1, 30, 1920, 1080, 30);",
+            "INSERT INTO source (path, size, modified_ms, duration_s, width, height, fps, video_bps) VALUES ('PEAK/PEAK 2024.02.20 - 23.46.01.02.DVR.mp4', 500, 1, 60, 2560, 1440, 59.94, 20000000);
+             INSERT INTO source (path, size, modified_ms, duration_s, width, height, fps, video_bps) VALUES ('loose.mp4', 700, 1, 30, 1920, 1080, 30, 8000000);",
         )
         .unwrap();
         conn

@@ -54,6 +54,7 @@ mod tests {
             width,
             height,
             fps: 60.0,
+            video_bps: 0,
         })
     }
 

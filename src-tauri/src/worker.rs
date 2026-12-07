@@ -1,10 +1,11 @@
 use crate::bin;
 use crate::clip_name;
 use crate::encode_args::{self, Source};
-use crate::ffmpeg::Streams;
+use crate::ffmpeg::{Probe, Streams};
 use crate::files;
 use crate::jobs;
 use crate::media;
+use crate::quality;
 use crate::settings;
 use crate::verify;
 use rusqlite::Connection;
@@ -19,7 +20,6 @@ use std::time::{Duration, Instant};
 
 pub const PROCESSED: &str = "_Processed";
 
-const CRF: u32 = 46;
 const PROGRESS_EVERY: Duration = Duration::from_millis(250);
 const GONE: &str = "The video isn't in the library any more";
 
@@ -431,7 +431,8 @@ impl Worker {
             audio_tracks: streams.audio_tracks,
             colour: streams.colour,
         };
-        let args = encode_args::args(&input, &pieces, CRF, staged);
+        let setting = self.predict(&job, &source)?;
+        let args = encode_args::args(&input, &pieces, setting as u32, staged);
 
         self.run(id, Phase::Encode, &args, kept_s)?;
         self.not_cancelled()?;
@@ -449,6 +450,19 @@ impl Worker {
         self.not_cancelled()?;
 
         publish(root, staged, &job.game, &job.file_name).map_err(failed)
+    }
+
+    // The job's quality setting from the measurements of clips like it; the job records it.
+    fn predict(&self, job: &jobs::Job, source: &Probe) -> Result<f64, Stop> {
+        let db = self.shared.db.lock().unwrap();
+        let (_, height) = encode_args::output_size(source.width, source.height);
+        let key = quality::key(quality::SVT_AV1, &job.game, height, source);
+        let points = quality::points(&db, &key).map_err(failed)?;
+        let band = quality::band(&db, &job.key, &job.game).map_err(failed)?;
+        let setting = quality::predict(&points, band, key.bpp_band).setting;
+        jobs::set_encode(&db, job.id, key.encoder, setting).map_err(failed)?;
+
+        Ok(setting)
     }
 
     fn not_cancelled(&self) -> Result<(), Stop> {
@@ -588,6 +602,8 @@ mod tests {
         paused: AtomicBool,
         // The job ids encoded, in order.
         started: Mutex<Vec<String>>,
+        // The -crf value of each encode, in order.
+        settings: Mutex<Vec<String>>,
     }
 
     struct FakeControl(Arc<Fake>, AtomicBool);
@@ -629,6 +645,9 @@ mod tests {
                 fs::write(output, b"encoded")?;
                 let id = output.file_stem().unwrap().to_string_lossy().into_owned();
                 fake.started.lock().unwrap().push(id);
+                let crf = args.iter().position(|a| a == "-crf").unwrap();
+                let crf = args[crf + 1].to_string_lossy().into_owned();
+                fake.settings.lock().unwrap().push(crf);
             }
             let live = fake.live.fetch_add(1, Ordering::SeqCst) + 1;
             fake.most_live.fetch_max(live, Ordering::SeqCst);
@@ -687,7 +706,7 @@ mod tests {
             fs::create_dir_all(file.parent().unwrap()).unwrap();
             fs::write(&file, key).unwrap();
             conn.execute(
-                "INSERT INTO source (path, size, modified_ms, duration_s, width, height, fps) VALUES (?1, 500, 1, 60, 2560, 1440, 59.94)",
+                "INSERT INTO source (path, size, modified_ms, duration_s, width, height, fps, video_bps) VALUES (?1, 500, 1, 60, 2560, 1440, 59.94, 20000000)",
                 [key],
             )
             .unwrap();
@@ -788,6 +807,55 @@ mod tests {
         let order: Vec<String> = s.fake.started.lock().unwrap().clone();
         assert_eq!(order, [a, b, c].map(|id| id.to_string()));
         assert_eq!(s.fake.most_live.load(Ordering::SeqCst), 1);
+    }
+
+    fn recorded(s: &Setup, id: i64) -> (Option<String>, Option<f64>) {
+        s.db.lock()
+            .unwrap()
+            .query_row(
+                "SELECT encoder, setting FROM job WHERE id = ?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn a_job_encodes_at_the_setting_its_profiles_measurements_predict() {
+        let s = setup();
+        // PEAK's 1440p source is 0.09 bits per pixel: lean. Mean 92 at 40 and 84 at 50 reach the
+        // default band's midpoint, 90.5, at 41.9; the 1% low reaches its floor, 76, at 49.
+        s.db.lock()
+            .unwrap()
+            .execute_batch(
+                "INSERT INTO quality_profile (id, encoder, game, tier, bpp_band) VALUES (1, 'svt-av1', 'PEAK', 1440, 'lean');
+                 INSERT INTO quality_measurement (profile_id, setting, mbps, vmaf_mean, vmaf_p1, measured_at) VALUES
+                   (1, 40, 5, 92, 85, '2026-01-01'), (1, 50, 4, 84, 75, '2026-01-02');",
+            )
+            .unwrap();
+        let id = s.save(PEAK, "a");
+
+        s.worker.run_next();
+
+        assert_eq!(s.fake.settings.lock().unwrap().as_slice(), ["42"]);
+        assert_eq!(recorded(&s, id), (Some("svt-av1".to_string()), Some(42.0)));
+    }
+
+    #[test]
+    fn a_job_with_no_profile_encodes_at_its_bpp_bands_default_and_creates_none() {
+        let s = setup();
+        let id = s.save(PEAK, "a");
+
+        s.worker.run_next();
+
+        assert_eq!(s.fake.settings.lock().unwrap().as_slice(), ["52"]);
+        assert_eq!(recorded(&s, id), (Some("svt-av1".to_string()), Some(52.0)));
+        let profiles: i64 =
+            s.db.lock()
+                .unwrap()
+                .query_row("SELECT count(*) FROM quality_profile", [], |row| row.get(0))
+                .unwrap();
+        assert_eq!(profiles, 0);
     }
 
     #[test]
@@ -1089,8 +1157,15 @@ mod tests {
         let conn = db::memory();
         settings::set(&conn, settings::LIBRARY, root.path().to_str().unwrap()).unwrap();
         conn.execute(
-            "INSERT INTO source (path, size, modified_ms, duration_s, width, height, fps) VALUES (?1, 1, 1, ?2, ?3, ?4, ?5)",
-            (PEAK, probe.duration_s, probe.width, probe.height, probe.fps),
+            "INSERT INTO source (path, size, modified_ms, duration_s, width, height, fps, video_bps) VALUES (?1, 1, 1, ?2, ?3, ?4, ?5, ?6)",
+            (
+                PEAK,
+                probe.duration_s,
+                probe.width,
+                probe.height,
+                probe.fps,
+                probe.video_bps,
+            ),
         )
         .unwrap();
         let db = Arc::new(Mutex::new(conn));

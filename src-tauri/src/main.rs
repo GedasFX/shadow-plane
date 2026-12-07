@@ -12,6 +12,7 @@ mod files;
 mod jobs;
 mod library;
 mod media;
+mod quality;
 mod review;
 mod settings;
 mod verify;

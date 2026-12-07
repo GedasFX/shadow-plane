@@ -9,6 +9,8 @@ pub struct Probe {
     pub width: i64,
     pub height: i64,
     pub fps: f64,
+    // The video stream's bit rate.
+    pub video_bps: i64,
 }
 
 #[derive(Deserialize)]
@@ -23,11 +25,13 @@ struct Stream {
     height: i64,
     avg_frame_rate: String,
     r_frame_rate: String,
+    bit_rate: Option<String>,
 }
 
 #[derive(Deserialize)]
 struct Format {
     duration: String,
+    bit_rate: Option<String>,
 }
 
 #[cfg(windows)]
@@ -69,7 +73,7 @@ pub fn probe(file: &Path) -> io::Result<Option<Probe>> {
         .args(["-v", "error", "-select_streams", "v:0"])
         .args([
             "-show_entries",
-            "stream=width,height,avg_frame_rate,r_frame_rate:format=duration",
+            "stream=width,height,avg_frame_rate,r_frame_rate,bit_rate:format=duration,bit_rate",
             "-of",
             "json",
         ])
@@ -146,11 +150,18 @@ fn parse(json: &[u8]) -> Option<Probe> {
     // A variable-rate capture reports 0/0 as its average; its base rate then stands in.
     let fps = fraction(&video.avg_frame_rate).or_else(|| fraction(&video.r_frame_rate))?;
 
+    // A container-level rate counts the audio too; the legacy rule takes 97% of it for the video.
+    let video_bps = number(&video.bit_rate)
+        .or_else(|| number(&output.format.bit_rate).map(|bps| bps * 0.97))
+        .unwrap_or(0.0)
+        .round() as i64;
+
     Some(Probe {
         duration_s,
         width: video.width,
         height: video.height,
         fps,
+        video_bps,
     })
 }
 
@@ -169,6 +180,10 @@ fn parse_streams(json: &[u8]) -> Option<Streams> {
             trc: known(&video.color_transfer),
         },
     })
+}
+
+fn number(text: &Option<String>) -> Option<f64> {
+    text.as_deref()?.parse().ok().filter(|n| *n > 0.0)
 }
 
 // "60000/1001" as 59.94; None for "0/0".
@@ -190,15 +205,17 @@ mod tests {
             "stream_groups": [],
             "streams": [{
                 "width": 2560, "height": 1440,
-                "avg_frame_rate": "60000/1001", "r_frame_rate": "60/1"
+                "avg_frame_rate": "60000/1001", "r_frame_rate": "60/1",
+                "bit_rate": "12000000"
             }],
-            "format": { "duration": "150.267133" }
+            "format": { "duration": "150.267133", "bit_rate": "12400000" }
         }"#;
         let probe = Probe {
             duration_s: 150.267133,
             width: 2560,
             height: 1440,
             fps: 60000.0 / 1001.0,
+            video_bps: 12_000_000,
         };
         assert_eq!(parse(json), Some(probe));
     }
@@ -213,6 +230,18 @@ mod tests {
             "format": { "duration": "3.0" }
         }"#;
         assert_eq!(parse(json).unwrap().fps, 30.0);
+    }
+
+    #[test]
+    fn without_a_stream_rate_the_formats_stands_in_at_97_percent() {
+        let json = br#"{
+            "streams": [{
+                "width": 1920, "height": 1080,
+                "avg_frame_rate": "30/1", "r_frame_rate": "30/1"
+            }],
+            "format": { "duration": "3.0", "bit_rate": "10000000" }
+        }"#;
+        assert_eq!(parse(json).unwrap().video_bps, 9_700_000);
     }
 
     #[test]

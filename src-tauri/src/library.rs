@@ -170,8 +170,8 @@ fn store(db: &Mutex<Connection>, file: &File, video: Option<&Probe>) -> rusqlite
         return Ok(());
     };
     conn.execute(
-        "INSERT OR REPLACE INTO source (path, size, modified_ms, duration_s, width, height, fps, binned)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        "INSERT OR REPLACE INTO source (path, size, modified_ms, duration_s, width, height, fps, video_bps, binned)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         (
             &file.key,
             file.size,
@@ -180,6 +180,7 @@ fn store(db: &Mutex<Connection>, file: &File, video: Option<&Probe>) -> rusqlite
             video.width,
             video.height,
             video.fps,
+            video.video_bps,
             file.binned,
         ),
     )?;
@@ -222,6 +223,7 @@ mod tests {
             width: 2560,
             height: 1440,
             fps: 60.0,
+            video_bps: 20_000_000,
         };
         Ok((!file.ends_with("broken.mp4")).then_some(video))
     }
@@ -354,20 +356,20 @@ mod tests {
     }
 
     #[test]
-    fn the_scan_keeps_each_videos_width_and_frame_rate() {
+    fn the_scan_keeps_each_videos_width_frame_rate_and_bit_rate() {
         let root = library(&["PEAK/a.mp4"]);
         let db = Mutex::new(db::memory());
 
         scan(&db, root.path(), probe).unwrap();
 
-        let stored: (i64, f64) = db
+        let stored: (i64, f64, i64) = db
             .lock()
             .unwrap()
-            .query_row("SELECT width, fps FROM source", [], |row| {
-                Ok((row.get(0)?, row.get(1)?))
+            .query_row("SELECT width, fps, video_bps FROM source", [], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
             })
             .unwrap();
-        assert_eq!(stored, (2560, 60.0));
+        assert_eq!(stored, (2560, 60.0, 20_000_000));
     }
 
     #[test]

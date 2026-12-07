@@ -47,7 +47,7 @@ mod tests {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, file).unwrap();
             conn.execute(
-                "INSERT INTO source (path, size, modified_ms, duration_s, width, height, fps) VALUES (?1, 1, 1, 60, 2560, 1440, 60)",
+                "INSERT INTO source (path, size, modified_ms, duration_s, width, height, fps, video_bps) VALUES (?1, 1, 1, 60, 2560, 1440, 60, 20000000)",
                 [file],
             )
             .unwrap();

@@ -150,7 +150,7 @@ pub fn pieces(conn: &Connection, id: i64) -> rusqlite::Result<Vec<Piece>> {
 // What the index knows of a video; None once it has left the index.
 pub fn source(conn: &Connection, key: &str) -> rusqlite::Result<Option<Probe>> {
     conn.query_row(
-        "SELECT duration_s, width, height, fps FROM source WHERE path = ?1",
+        "SELECT duration_s, width, height, fps, video_bps FROM source WHERE path = ?1",
         [key],
         |row| {
             Ok(Probe {
@@ -158,6 +158,7 @@ pub fn source(conn: &Connection, key: &str) -> rusqlite::Result<Option<Probe>> {
                 width: row.get(1)?,
                 height: row.get(2)?,
                 fps: row.get(3)?,
+                video_bps: row.get(4)?,
             })
         },
     )
@@ -176,6 +177,15 @@ pub fn finish(
     conn.execute(
         "UPDATE job SET status = ?2, output = ?3, error = ?4, finished_at = ?5 WHERE id = ?1",
         (id, status, output, error, now),
+    )?;
+    Ok(())
+}
+
+// What the encode is made with; set as it starts.
+pub fn set_encode(conn: &Connection, id: i64, encoder: &str, setting: f64) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE job SET encoder = ?2, setting = ?3 WHERE id = ?1",
+        (id, encoder, setting),
     )?;
     Ok(())
 }
@@ -236,7 +246,7 @@ mod tests {
     fn library() -> Connection {
         let conn = db::memory();
         conn.execute_batch(&format!(
-            "INSERT INTO source (path, size, modified_ms, duration_s, width, height, fps) VALUES ('{KEY}', 500, 1, 60, 2560, 1440, 59.94);"
+            "INSERT INTO source (path, size, modified_ms, duration_s, width, height, fps, video_bps) VALUES ('{KEY}', 500, 1, 60, 2560, 1440, 59.94, 20000000);"
         ))
         .unwrap();
         conn
