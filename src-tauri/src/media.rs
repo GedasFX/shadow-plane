@@ -13,15 +13,18 @@ const CHUNK: u64 = 1000 * 1024;
 // One ffmpeg at a time: a grid asks for many thumbnails at once.
 static MAKING: Mutex<()> = Mutex::new(());
 
-// Answers the media protocol: "video/<key>" in ranges, "thumb/<key>" as a JPEG made on first use.
-pub fn respond<F>(
+// Answers the media protocol: "video/<key>" in ranges, "thumb/<key>" as a JPEG made on first use, and
+// "clip-thumb/<job id>" the same for a job's finished file, found by `output` (its path below the library).
+pub fn respond<F, O>(
     root: Option<&Path>,
     cache: &Path,
     request: &Request<Vec<u8>>,
     make: F,
+    output: O,
 ) -> Response<Vec<u8>>
 where
     F: Fn(&Path, &Path) -> io::Result<()>,
+    O: Fn(i64) -> Option<String>,
 {
     let Some(root) = root else {
         return status(StatusCode::NOT_FOUND, Vec::new());
@@ -36,6 +39,9 @@ where
     let Some((kind, key)) = path.split_once('/') else {
         return status(StatusCode::NOT_FOUND, Vec::new());
     };
+    if kind == "clip-thumb" {
+        return clip_thumbnail(root, cache, key, make, output);
+    }
     let Some(file) = below(root, key) else {
         return status(StatusCode::FORBIDDEN, Vec::new());
     };
@@ -47,13 +53,36 @@ where
         _ => return status(StatusCode::NOT_FOUND, Vec::new()),
     };
 
-    served.unwrap_or_else(|e| {
-        let code = match e.kind() {
-            io::ErrorKind::NotFound => StatusCode::NOT_FOUND,
-            _ => StatusCode::INTERNAL_SERVER_ERROR,
-        };
-        status(code, e.to_string().into_bytes())
-    })
+    served.unwrap_or_else(failed)
+}
+
+fn failed(e: io::Error) -> Response<Vec<u8>> {
+    let code = match e.kind() {
+        io::ErrorKind::NotFound => StatusCode::NOT_FOUND,
+        _ => StatusCode::INTERNAL_SERVER_ERROR,
+    };
+
+    status(code, e.to_string().into_bytes())
+}
+
+// A job's thumbnail is cached under its id, so a re-encoded file (a new size and time) gets a new one.
+fn clip_thumbnail<F, O>(
+    root: &Path,
+    cache: &Path,
+    id: &str,
+    make: F,
+    output: O,
+) -> Response<Vec<u8>>
+where
+    F: Fn(&Path, &Path) -> io::Result<()>,
+    O: Fn(i64) -> Option<String>,
+{
+    let output = id.parse().ok().and_then(output);
+    let Some(file) = output.and_then(|o| below(root, &o)) else {
+        return status(StatusCode::NOT_FOUND, Vec::new());
+    };
+
+    thumbnail(&file, &format!("clip-thumb/{id}"), cache, make).unwrap_or_else(failed)
 }
 
 fn status(code: StatusCode, body: Vec<u8>) -> Response<Vec<u8>> {
@@ -195,13 +224,17 @@ mod tests {
         panic!("no thumbnail asked for")
     }
 
+    fn no_output(_: i64) -> Option<String> {
+        None
+    }
+
     #[test]
     fn a_video_is_served_in_the_range_asked_for() {
         let dir = library();
         let root = dir.path().join("library");
         let request = get("video%2FPEAK%2Fa%20b.mp4", Some("bytes=2-5"));
 
-        let response = respond(Some(&root), dir.path(), &request, no_ffmpeg);
+        let response = respond(Some(&root), dir.path(), &request, no_ffmpeg, no_output);
 
         assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
         assert_eq!(response.headers()[header::CONTENT_RANGE], "bytes 2-5/10");
@@ -218,9 +251,15 @@ mod tests {
         let make = |_: &Path, jpeg: &Path| fs::write(jpeg, b"jpeg");
 
         let video = get("video%2FPEAK%2Fa%20b.mp4", Some("bytes=2-5"));
-        let video = respond(Some(&root), dir.path(), &video, no_ffmpeg);
+        let video = respond(Some(&root), dir.path(), &video, no_ffmpeg, no_output);
         let thumb = get("thumb%2FPEAK%2Fa%20b.mp4", None);
-        let thumb = respond(Some(&root), &dir.path().join("cache"), &thumb, make);
+        let thumb = respond(
+            Some(&root),
+            &dir.path().join("cache"),
+            &thumb,
+            make,
+            no_output,
+        );
 
         assert_eq!(video.body(), b"2345");
         assert_eq!(thumb.status(), StatusCode::OK);
@@ -232,7 +271,7 @@ mod tests {
         let root = dir.path().join("library");
         let request = get("video%2FPEAK%2Fa%20b.mp4", Some("bytes=10-"));
 
-        let response = respond(Some(&root), dir.path(), &request, no_ffmpeg);
+        let response = respond(Some(&root), dir.path(), &request, no_ffmpeg, no_output);
 
         assert_eq!(response.status(), StatusCode::RANGE_NOT_SATISFIABLE);
         assert_eq!(response.headers()[header::CONTENT_RANGE], "bytes */10");
@@ -242,7 +281,16 @@ mod tests {
     fn nothing_outside_the_library_is_served() {
         let dir = library();
         let root = dir.path().join("library");
-        let status = |path| respond(Some(&root), dir.path(), &get(path, None), no_ffmpeg).status();
+        let status = |path| {
+            respond(
+                Some(&root),
+                dir.path(),
+                &get(path, None),
+                no_ffmpeg,
+                no_output,
+            )
+            .status()
+        };
 
         assert_eq!(status("video%2F..%2Fsecret.txt"), StatusCode::FORBIDDEN);
         assert_eq!(status("video%2FPEAK%2Fmissing.mp4"), StatusCode::NOT_FOUND);
@@ -252,6 +300,7 @@ mod tests {
             dir.path(),
             &get("video%2FPEAK%2Fa%20b.mp4", None),
             no_ffmpeg,
+            no_output,
         );
         assert_eq!(unset.status(), StatusCode::NOT_FOUND);
     }
@@ -331,8 +380,8 @@ mod tests {
         };
         let request = get("thumb%2FPEAK%2Fa%20b.mp4", None);
 
-        let first = respond(Some(&root), &cache, &request, make);
-        respond(Some(&root), &cache, &request, make);
+        let first = respond(Some(&root), &cache, &request, make, no_output);
+        respond(Some(&root), &cache, &request, make, no_output);
 
         assert_eq!(first.status(), StatusCode::OK);
         assert_eq!(first.headers()[header::CONTENT_TYPE], "image/jpeg");
@@ -340,8 +389,53 @@ mod tests {
         assert_eq!(made.get(), 1);
 
         fs::write(root.join("PEAK/a b.mp4"), b"longer video").unwrap();
-        respond(Some(&root), &cache, &request, make);
+        respond(Some(&root), &cache, &request, make, no_output);
 
         assert_eq!(made.get(), 2);
+    }
+
+    #[test]
+    fn a_jobs_file_has_a_thumbnail_made_once_and_made_again_when_it_changes() {
+        let dir = library();
+        let root = dir.path().join("library");
+        let cache = dir.path().join("cache");
+        let made = Cell::new(0);
+        let make = |_: &Path, jpeg: &Path| {
+            made.set(made.get() + 1);
+            fs::write(jpeg, b"jpeg")
+        };
+        let output = |id| (id == 7).then(|| "PEAK/a b.mp4".to_string());
+        let request = get("clip-thumb%2F7", None);
+
+        let first = respond(Some(&root), &cache, &request, make, output);
+        respond(Some(&root), &cache, &request, make, output);
+
+        assert_eq!(first.status(), StatusCode::OK);
+        assert_eq!(first.headers()[header::CONTENT_TYPE], "image/jpeg");
+        assert_eq!(first.body(), b"jpeg");
+        assert_eq!(made.get(), 1);
+
+        fs::write(root.join("PEAK/a b.mp4"), b"a re-encoded file").unwrap();
+        respond(Some(&root), &cache, &request, make, output);
+
+        assert_eq!(made.get(), 2);
+    }
+
+    #[test]
+    fn a_thumbnail_of_an_unknown_job_or_one_without_its_file_is_not_found() {
+        let dir = library();
+        let root = dir.path().join("library");
+        let output = |id| match id {
+            7 => Some("PEAK/missing.mp4".to_string()),
+            8 => Some("../secret.txt".to_string()),
+            _ => None,
+        };
+        let status =
+            |path| respond(Some(&root), dir.path(), &get(path, None), no_ffmpeg, output).status();
+
+        assert_eq!(status("clip-thumb%2F6"), StatusCode::NOT_FOUND);
+        assert_eq!(status("clip-thumb%2Fseven"), StatusCode::NOT_FOUND);
+        assert_eq!(status("clip-thumb%2F7"), StatusCode::NOT_FOUND);
+        assert_eq!(status("clip-thumb%2F8"), StatusCode::NOT_FOUND);
     }
 }

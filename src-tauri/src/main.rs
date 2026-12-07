@@ -246,7 +246,14 @@ fn main() {
 
                 let cache = &app.state::<Thumbnails>().0;
                 let root = root.as_deref().map(Path::new);
-                responder.respond(media::respond(root, cache, &request, ffmpeg::frame));
+                let output = |id| {
+                    let conn = db.0.lock().unwrap();
+                    jobs::get(&conn, id)
+                        .ok()
+                        .flatten()
+                        .and_then(|job| job.output)
+                };
+                responder.respond(media::respond(root, cache, &request, ffmpeg::frame, output));
             });
         })
         .setup(|app| {
