@@ -134,7 +134,8 @@ against the whole original ("Original kept" while the original isn't binned); th
 as on a Done row; on hover, show in folder. A deleted clip stays listed, dim and struck through,
 reading Deleted, with nothing to play.
 
-- Clicking a row picks it (the selection's green) and opens a side panel; clicking it again closes it.
+- Clicking a row picks it (the selection's green) and opens a side panel; clicking it again, or a
+  filter hiding it, closes it.
   The panel: a larger thumbnail that plays, title, game and time, the grade and the saving, then
   Quality (VMAF and 1% low), Band (its range and floor), Encoded (encoder and setting), Size, From
   (the original's file name); at its foot show in folder, compare, encode again (as on a Done row:
