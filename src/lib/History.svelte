@@ -445,6 +445,7 @@
 
   .row {
     position: relative;
+    cursor: pointer;
     display: grid;
     grid-template-columns: 112px minmax(0, 1fr) 130px 100px 140px 72px;
     gap: 16px;
@@ -495,7 +496,6 @@
   }
 
   .shot:disabled {
-    cursor: default;
     filter: none;
   }
 
