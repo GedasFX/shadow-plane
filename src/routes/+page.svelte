@@ -45,18 +45,16 @@
 
 <div class="shell">
   <Header {screen} {version} {video} {nav} onscreen={(s) => (screen = s)} onstep={openVideo} />
-  <!-- Library stays mounted behind Review, so its filters and scan survive a tab switch. -->
+  <!-- Library and History stay mounted behind the others, so their filters survive a tab switch. -->
   <div class="screen" hidden={screen !== "library"}>
     <Library onopen={openVideo} />
   </div>
   {#if screen === "review"}
     <Review {open} onopen={openVideo} onnotice={notify} />
   {/if}
-  {#if screen === "history"}
-    <div class="screen">
-      <History />
-    </div>
-  {/if}
+  <div class="screen" hidden={screen !== "history"}>
+    <History />
+  </div>
   {#if notice}
     <div class="toast {notice.kind}" role="status">
       <svg

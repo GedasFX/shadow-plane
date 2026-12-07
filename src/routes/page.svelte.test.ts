@@ -33,6 +33,7 @@ function app(handlers: Record<string, () => unknown> = {}) {
       if (cmd === "videos") return [video];
       if (cmd === "queue") return { running: null, pending: [], done: [], paused: false };
       if (cmd === "video") return { ...video, width: 1920, height: 1080, fps: 60, clips: [] };
+      if (cmd === "history") return handlers.history?.() ?? [];
       return handlers[cmd]?.();
     },
     { shouldMockEvents: true },
@@ -94,6 +95,7 @@ test("on Review the header shows the video and walks the to-review videos", asyn
       if (cmd === "videos") return list;
       if (cmd === "queue") return { running: null, pending: [], done: [], paused: false };
       if (cmd === "video") return { ...list[0], width: 1920, height: 1080, fps: 60, clips: [] };
+      if (cmd === "history") return [];
     },
     { shouldMockEvents: true },
   );
@@ -109,7 +111,7 @@ test("on Review the header shows the video and walks the to-review videos", asyn
   expect((screen.getByRole("button", { name: "Next video" }) as HTMLButtonElement).disabled).toBe(true);
 });
 
-test("the History tab shows the clips, and the popover's link to all history opens it", async () => {
+test("the History tab shows the clips, keeps its search across tabs, and the popover's link opens it", async () => {
   const done = {
     id: 1,
     status: "done",
@@ -143,8 +145,10 @@ test("the History tab shows the clips, and the popover's link to all history ope
   expect(screen.getByRole("button", { name: "History" }).getAttribute("aria-current")).toBe("page");
   expect(await screen.findByRole("button", { name: "Details: Photo finish" })).toBeTruthy();
   expect(screen.queryByRole("dialog")).toBeNull();
+  const search = screen.getByLabelText("Find a clip") as HTMLInputElement;
+  await fireEvent.input(search, { target: { value: "Photo" } });
   await fireEvent.click(screen.getByRole("button", { name: "Library" }));
-  expect(screen.queryByLabelText("Find a clip")).toBeNull();
+  expect(search.closest(".screen")?.hasAttribute("hidden")).toBe(true);
   await fireEvent.click(screen.getByRole("button", { name: "History" }));
-  expect(screen.getByLabelText("Find a clip")).toBeTruthy();
+  expect((screen.getByLabelText("Find a clip") as HTMLInputElement).value).toBe("Photo");
 });
