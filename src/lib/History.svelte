@@ -1,16 +1,7 @@
 <script lang="ts">
   import { listen } from "@tauri-apps/api/event";
   import { onMount } from "svelte";
-  import {
-    clipThumbUrl,
-    deleteClip,
-    type HistoryRow,
-    history,
-    play,
-    QUEUE_CHANGED,
-    reencode,
-    showInFolder,
-  } from "./api";
+  import { clipThumbUrl, deleteClip, type HistoryRow, history, QUEUE_CHANGED, reencode, showInFolder } from "./api";
   import Compare from "./Compare.svelte";
   import GamesFilter from "./GamesFilter.svelte";
   import {
@@ -40,11 +31,15 @@
   let games = $state<string[]>([]);
   let pickedId = $state<number | null>(null);
   let confirmingId = $state<number | null>(null);
-  let comparingId = $state<number | null>(null);
+  let viewing = $state<{ id: number; compared: boolean } | null>(null);
 
-  const shown = $derived(filterHistory(rows, { filter, search, games }));
-  const groups = $derived(groupByDay(shown, new Date()));
-  const picked = $derived(shown.find((r) => r.id === pickedId));
+  // `shown`: this tab is the one on screen.
+  let { shown: onscreen = true }: { shown?: boolean } = $props();
+
+  const listed = $derived(filterHistory(rows, { filter, search, games }));
+  const groups = $derived(groupByDay(listed, new Date()));
+  const picked = $derived(listed.find((r) => r.id === pickedId));
+  const viewed = $derived(rows.find((r) => r.id === viewing?.id));
   const name = (r: HistoryRow) => r.title || r.file_name;
 
   async function load() {
@@ -65,6 +60,10 @@
     }
   }
 
+  $effect(() => {
+    if (!onscreen) viewing = null;
+  });
+
   onMount(() => {
     const following = listen(QUEUE_CHANGED, load);
     following.catch(console.error);
@@ -80,10 +79,10 @@
   <button
     class="shot"
     class:large
-    aria-label={canPlay(r) ? "Play in your video player" : "No file to play"}
-    title={canPlay(r) ? "Play in your video player" : "No file to play"}
+    aria-label={canPlay(r) ? "Play" : "No file to play"}
+    title={canPlay(r) ? "Play" : "No file to play"}
     disabled={!canPlay(r)}
-    onclick={() => run(() => play(r.id))}
+    onclick={() => (viewing = { id: r.id, compared: false })}
   >
     {#if canPlay(r)}
       <img src={clipThumbUrl(r.id)} alt="" loading="lazy" />
@@ -247,7 +246,7 @@
             class="act large"
             aria-label="Compare with the original"
             title="Compare with the original"
-            onclick={() => (comparingId = id)}
+            onclick={() => (viewing = { id, compared: true })}
           >
             <svg
               aria-hidden="true"
@@ -325,9 +324,9 @@
         {/if}
       </span>
     </aside>
-    {#if comparingId === picked.id}
-      <Compare row={picked} onclose={() => (comparingId = null)} />
-    {/if}
+  {/if}
+  {#if viewed}
+    <Compare row={viewed} compared={viewing?.compared} onclose={() => (viewing = null)} />
   {/if}
 </div>
 

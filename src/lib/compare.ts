@@ -5,16 +5,19 @@ const SLACK_FRAMES = 5;
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
-// The frame a time falls in; a browser shows the frame containing the time it was sent to.
-export const clipFrame = (t: number, fps: number) => Math.floor(t * fps + 1e-6);
+// The frame a painted time belongs to, counting from the clip's first painted frame (`start`): a single
+// piece's file starts a little after 0, so frames are not k / fps.
+export const clipFrame = (t: number, fps: number, start: number) => Math.round((t - start) * fps);
+
+// Where to seek the clip so it paints frame `frame`: the middle of that frame.
+export const seekTime = (frame: number, fps: number, start: number) => start + (frame + 0.5) / fps;
 
 export const clipLength = (pieces: Aligned[]) => pieces.reduce((sum, p) => sum + p.end_s - p.start_s, 0);
 
-// Where to seek the original so it shows the frame the clip shows at `t`: the piece's first frame in the
-// original (its start, until that is known), the frames into the piece (counted on the encode's grid), and half a source frame so the seek
-// lands inside the wanted frame rather than on its edge.
-export function originalTime(pieces: Aligned[], fps: number, sourceFps: number, t: number) {
-  const frame = Math.max(0, clipFrame(t, fps));
+// Where to seek the original so it shows the frame the clip shows: the piece's first frame in the
+// original (its start, until that is known), the frames into the piece (counted on the encode's grid), and
+// half a source frame so the seek lands inside the wanted frame rather than on its edge.
+export function originalTime(pieces: Aligned[], fps: number, sourceFps: number, frame: number) {
   let before = 0;
   for (const [i, p] of pieces.entries()) {
     const length = Math.round((p.end_s - p.start_s) * fps);
@@ -24,7 +27,7 @@ export function originalTime(pieces: Aligned[], fps: number, sourceFps: number, 
     before += length;
   }
 
-  return t;
+  return 0;
 }
 
 // Where the pieces join, as fractions of the clip's length.
@@ -40,11 +43,11 @@ export function joins(pieces: Aligned[]) {
   return marks;
 }
 
-// The frame one step away from the one at `t`, kept inside the clip.
-export function stepFrame(t: number, dir: number, fps: number, length: number) {
+// The frame one step away from `frame`, kept inside the clip.
+export function stepFrame(frame: number, dir: number, fps: number, length: number) {
   const last = Math.max(0, Math.round(length * fps) - 1);
 
-  return clamp(clipFrame(t, fps) + dir, 0, last);
+  return clamp(frame + dir, 0, last);
 }
 
 // Resync the original while playing only past the slack; a seek, step or pause always resyncs.

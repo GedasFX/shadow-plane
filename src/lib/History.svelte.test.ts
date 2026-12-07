@@ -4,8 +4,12 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/sve
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { HistoryRow } from "./api";
 import History from "./History.svelte";
+import { mockVideoFrames } from "./test-paint";
 
-beforeEach(() => mockConvertFileSrc("windows"));
+beforeEach(() => {
+  mockConvertFileSrc("windows");
+  mockVideoFrames();
+});
 afterEach(async () => {
   cleanup();
   await new Promise((done) => setTimeout(done));
@@ -190,19 +194,32 @@ test("a clip whose file is gone has nothing to play or show", async () => {
   expect(within(panel).queryByRole("button", { name: "Show in folder" })).toBeNull();
 });
 
-test("play and show in folder act on the job", async () => {
+test("the panel's play opens the viewer on the clip alone, and show in folder acts on the job", async () => {
   const calls = app();
   render(History);
 
   await pick("Photo finish");
   const panel = screen.getByRole("complementary", { name: "Photo finish" });
-  await fireEvent.click(within(panel).getByRole("button", { name: "Play in your video player" }));
+  await fireEvent.click(within(panel).getByRole("button", { name: "Play" }));
+  const viewer = screen.getByRole("region", { name: "Clip viewer" });
+  expect(viewer.querySelectorAll("video")).toHaveLength(1);
+  await fireEvent.keyDown(window, { key: "Escape" });
+
   await fireEvent.click(within(panel).getByRole("button", { name: "Show in folder" }));
 
-  expect(calls.slice(1)).toEqual([
-    ["play", { id: 1 }],
-    ["show_in_folder", { id: 1 }],
-  ]);
+  expect(calls.map(([cmd]) => cmd)).toEqual(["history", "show_in_folder"]);
+});
+
+test("a row's thumbnail plays it without picking it", async () => {
+  const calls = app();
+  render(History);
+  const li = (await screen.findByRole("button", { name: "Details: Photo finish" })).closest("li") as HTMLElement;
+
+  await fireEvent.click(within(li).getByRole("button", { name: "Play" }));
+
+  expect(screen.getByRole("region", { name: "Clip viewer" })).toBeTruthy();
+  expect(screen.queryByRole("complementary")).toBeNull();
+  expect(calls.map(([cmd]) => cmd)).not.toContain("compare");
 });
 
 test("encode again is only there with a next setting, and queues the job", async () => {
@@ -328,19 +345,49 @@ test("a failed clip's panel has no delete", async () => {
   expect(screen.queryByRole("button", { name: "Delete this clip" })).toBeNull();
 });
 
-test("compare opens over the history from the panel, and Esc closes it", async () => {
+test("the panel's compare opens the viewer toggled on, and Esc closes it", async () => {
   const calls = app();
   render(History);
 
   await pick("Photo finish");
   const panel = screen.getByRole("complementary", { name: "Photo finish" });
   await fireEvent.click(within(panel).getByRole("button", { name: "Compare with the original" }));
+  const viewer = screen.getByRole("region", { name: "Clip viewer" });
 
-  expect(screen.getByRole("region", { name: "Compare with the original" })).toBeTruthy();
+  expect(within(viewer).getByRole("button", { name: "Compare with the original" }).getAttribute("aria-pressed")).toBe(
+    "true",
+  );
   expect(calls).toContainEqual(["compare", { id: 1 }]);
 
   await fireEvent.keyDown(window, { key: "Escape" });
-  expect(screen.queryByRole("region", { name: "Compare with the original" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Clip viewer" })).toBeNull();
+});
+
+test("Space typed in the search leaves the viewer alone", async () => {
+  app();
+  render(History);
+  await screen.findByRole("button", { name: "Details: Photo finish" });
+  await fireEvent.click(screen.getAllByRole("button", { name: "Play" })[0]);
+  const play = vi.spyOn(
+    screen.getByRole("region", { name: "Clip viewer" }).querySelector("video") as HTMLVideoElement,
+    "play",
+  );
+
+  await fireEvent.keyDown(screen.getByLabelText("Find a clip"), { key: " " });
+
+  expect(play).not.toHaveBeenCalled();
+});
+
+test("leaving the tab closes the viewer", async () => {
+  app();
+  const { rerender } = render(History, { shown: true });
+  await screen.findByRole("button", { name: "Details: Photo finish" });
+  await fireEvent.click(screen.getAllByRole("button", { name: "Play" })[0]);
+  expect(screen.getByRole("region", { name: "Clip viewer" })).toBeTruthy();
+
+  await rerender({ shown: false });
+
+  expect(screen.queryByRole("region", { name: "Clip viewer" })).toBeNull();
 });
 
 test("a deleted clip, a lost file or a gone original has no compare button", async () => {

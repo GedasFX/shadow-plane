@@ -53,7 +53,7 @@
     <Review {open} onopen={openVideo} onnotice={notify} />
   {/if}
   <div class="screen" hidden={screen !== "history"}>
-    <History />
+    <History shown={screen === "history"} />
   </div>
   {#if notice}
     <div class="toast {notice.kind}" role="status">

@@ -134,14 +134,14 @@ it; one is open at a time.
 ## History
 
 Search, **All · Saved · Failed**, games; rows grouped by day, newest first: the thumbnail plays the
-clip in the default video player; title, game and time; the original's size → the clip's; the saving
+clip in the app (the viewer, below); title, game and time; the original's size → the clip's; the saving
 against the whole original ("Original kept" while the original isn't binned); the grade in its colour,
 as on a Done row; on hover, show in folder. A deleted clip stays listed, dim and struck through,
 reading Deleted, with nothing to play.
 
-- Clicking a row picks it (the selection's green) and opens a side panel; clicking it again, or a
+- Clicking anywhere on a row but its thumbnail and show in folder picks it (the selection's green) and opens a side panel; clicking it again, or a
   filter hiding it, closes it.
-  The panel: a larger thumbnail that plays, title, game and time, the grade and the saving, then
+  The panel: a larger thumbnail that plays (in the viewer), title, game and time, the grade and the saving, then
   Quality (VMAF and 1% low), Band (its range and floor), Encoded (encoder and setting), Size, From
   (the original's file name); at its foot show in folder, compare, encode again (as on a Done row:
   only with a next setting, the same tooltips) and delete. Details added later go in the panel.
@@ -157,15 +157,21 @@ reading Deleted, with nothing to play.
   with its measurement; a file already gone still marks it. No undo; the original stays as it was.
 - A deleted clip's row is dim, its title struck through, its grade reads Deleted (`faint`); its panel
   keeps its details with no actions. Only All lists it; Saved and Failed don't.
-- Compare opens over the screen: a wipe, one picture with the clip left of a divider and the original
-  right of it, at the same moment (clip time mapped back through its pieces in frames); dragging
-  anywhere on the picture moves the divider. Below: back a frame, play, forward a frame, the time, and
-  the clip's bar with its pieces' joins. Esc closes.
-- Compare is a wipe alone: no side by side, no zoom. The clip is the master and plays its sound; the
-  original, muted, follows it: exact on a seek, a step or a pause, resynced past five frames of drift
-  while playing. The original's frame is its first one at or after the piece's start (what the encode's
-  cut kept), plus the frames into the piece, plus half a source frame (frames counted on the encode's grid, which caps at 60 fps). The clip shows alone until the pieces
-  arrive. The button is for a done clip with its file and an original still in the index.
+- Play opens the viewer over the screen, showing the clip alone: the video at full size, back a frame, play,
+  forward a frame, the time, and the clip's bar with its pieces' joins. Esc closes it, and so does leaving the
+  History tab. Its keys (Space, the arrows, Esc) do nothing while a text field has focus. The top bar's toggle,
+  "Compare with the original" (the two-halves icon, pressed while on), brings in the wipe, and shows only for a clip
+  that can be compared: a done clip with its file and an original still in the index. The panel's compare button
+  opens the viewer with the toggle on. `compare` is asked on the first toggle on, not before.
+- The wipe is one picture with the clip left of a divider and the original right of it, at the same moment (clip
+  frames mapped back through its pieces); dragging anywhere on the picture moves the divider. No side by side, no
+  zoom. The clip is the master and plays its sound; the original, muted, follows the frame the clip has painted:
+  exact when paused, resynced past five frames of drift while playing. The original's frame is its first one at or
+  after the piece's start (what the encode's cut kept), plus the frames into the piece, plus half a source frame
+  (frames counted on the encode's grid, which caps at 60 fps).
+- The clip's frames are counted from its first painted frame (`mediaTime` after it loads): frame `k` paints at
+  `start + k / fps` and is sought at its middle. A single piece's file starts a little after 0.
+  The popover's Done rows keep their play, opening the default video player.
 
 ## Which stage builds what
 

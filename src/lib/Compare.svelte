@@ -1,13 +1,13 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { type Compare, clipUrl, compare, type HistoryRow, videoUrl } from "./api";
-  import { clipLength, drifted, fractionAt, joins, originalTime, stepFrame } from "./compare";
-  import { gradeOf, scoresText, whenText } from "./history";
-  import { frameCentre, withFrames } from "./timeline";
+  import { clipFrame, clipLength, drifted, fractionAt, joins, originalTime, seekTime, stepFrame } from "./compare";
+  import { canCompare, gradeOf, scoresText, whenText } from "./history";
+  import { withFrames } from "./timeline";
 
-  type Props = { row: HistoryRow; onclose: () => void };
+  type Props = { row: HistoryRow; compared?: boolean; onclose: () => void };
 
-  let { row, onclose }: Props = $props();
+  let { row, compared = false, onclose }: Props = $props();
 
   // The encode's frame rate is the cap until `compare` says what it was.
   const FPS = 60;
@@ -15,58 +15,76 @@
   let clip: HTMLVideoElement;
   let original = $state<HTMLVideoElement>();
   let found = $state<Compare>();
+  let comparing = $state(false);
   let error = $state("");
   let playing = $state(false);
-  let time = $state(0);
+  // The frame on screen, counted from the clip's first painted frame.
+  let frame = $state(0);
   let at = $state(0.5);
   let aspect = $state("16 / 9");
+  let asked = false;
+  let start: number | undefined;
+  // The frame last asked for, so a held arrow key steps on before the picture catches up.
+  let aimed = 0;
 
   const fps = $derived(found?.fps ?? FPS);
   const length = $derived(found ? clipLength(found.pieces) : row.kept_s);
+  const time = $derived(frame / fps);
   const grade = $derived(gradeOf(row));
   const scores = $derived(scoresText(row));
 
   onMount(() => {
     let id = 0;
-    const frames = "requestVideoFrameCallback" in clip;
     const watch = () => {
       id = clip.requestVideoFrameCallback((_, meta) => {
+        start ??= meta.mediaTime;
         shown(meta.mediaTime);
         watch();
       });
     };
-    const tick = () => shown(clip.currentTime);
-    if (frames) watch();
-    else clip.addEventListener("timeupdate", tick);
+    watch();
+    comparing = compared;
+    if (comparing) ask();
+
+    return () => {
+      clip.cancelVideoFrameCallback(id);
+      clip.pause();
+      original?.pause();
+    };
+  });
+
+  function ask() {
+    if (asked) return;
+
+    asked = true;
     compare(row.id)
       .then((data) => {
         found = data;
         follow(true);
       })
       .catch((e) => (error = `Couldn't compare: ${e}`));
+  }
 
-    return () => {
-      if (frames) clip.cancelVideoFrameCallback(id);
-      else clip.removeEventListener("timeupdate", tick);
-      clip.pause();
-      original?.pause();
-    };
-  });
+  function toggleOriginal() {
+    comparing = !comparing;
+    if (comparing) ask();
+  }
 
   // The frame on screen: `currentTime` only says what was asked for, `mediaTime` what is painted.
   function shown(mediaTime: number) {
     if (clip.seeking) return;
 
-    time = mediaTime;
-    follow(false);
+    frame = Math.max(0, clipFrame(mediaTime, fps, start ?? 0));
+    aimed = frame;
+    follow(clip.paused);
   }
 
-  // The original goes to the frame the clip shows: always on a seek, a step or a pause, and while
-  // playing only once it has drifted past the slack.
+  // The original goes to the frame the clip shows: always when paused, and while playing only once it
+  // has drifted past the slack.
   function follow(exact: boolean) {
     if (!found || !original) return;
 
-    const want = originalTime(found.pieces, found.fps, found.source_fps, time);
+    const want = originalTime(found.pieces, found.fps, found.source_fps, frame);
     if (exact || drifted(original.currentTime, want, found.fps)) original.currentTime = want;
   }
 
@@ -83,23 +101,24 @@
 
   const toggle = () => (playing ? pause() : play());
 
+  function goTo(target: number) {
+    aimed = target;
+    clip.currentTime = seekTime(target, fps, start ?? 0);
+  }
+
   function seek(t: number) {
     pause();
-    time = Math.max(0, Math.min(t, length));
-    clip.currentTime = time;
-    follow(true);
+    goTo(stepFrame(Math.floor(t * fps), 0, fps, length));
   }
 
   function step(dir: number) {
     pause();
-    const frame = stepFrame(time, dir, fps, length);
-    time = frame / fps;
-    clip.currentTime = frameCentre(frame, fps);
-    follow(true);
+    goTo(stepFrame(aimed, dir, fps, length));
   }
 
   function onkey(e: KeyboardEvent) {
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if ((e.target instanceof Element && e.target.closest("input, textarea")) || e.ctrlKey || e.metaKey || e.altKey)
+      return;
 
     const actions: Record<string, () => void> = {
       " ": toggle,
@@ -140,7 +159,7 @@
 
 <svelte:window onkeydown={onkey} />
 
-<section aria-label="Compare with the original">
+<section aria-label="Clip viewer">
   <header>
     <button class="ctl" onclick={onclose} aria-label="Close" title="Close (Esc)">
       <svg
@@ -159,6 +178,26 @@
       <span class="sub">{row.game} · {whenText(row.finished_at, new Date())}</span>
     </span>
     <span class="gap"></span>
+    {#if canCompare(row)}
+      <button
+        class="ctl"
+        aria-pressed={comparing}
+        aria-label="Compare with the original"
+        title="Compare with the original"
+        onclick={toggleOriginal}
+      >
+        <svg
+          aria-hidden="true"
+          width="17"
+          height="17"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M12 3v18" /></svg
+        >
+      </button>
+    {/if}
     <span class="grade {grade.tone}" title={grade.tip}>{grade.words}</span>
     {#if scores}
       <span class="mono dim">{scores}</span>
@@ -174,7 +213,7 @@
       class="picture"
       role="presentation"
       style="aspect-ratio: {aspect}"
-      onpointerdown={(e) => found && drag(e, moveDivider)}
+      onpointerdown={(e) => found && comparing && drag(e, moveDivider)}
     >
       <!-- svelte-ignore a11y_media_has_caption -->
       <video
@@ -189,7 +228,7 @@
           follow(true);
         }}
       ></video>
-      {#if found}
+      {#if found && comparing}
         <!-- svelte-ignore a11y_media_has_caption -->
         <video
           bind:this={original}
@@ -197,7 +236,10 @@
           preload="auto"
           muted
           style="clip-path: inset(0 0 0 {at * 100}%)"
-          onloadedmetadata={() => follow(true)}
+          onloadedmetadata={() => {
+            follow(true);
+            if (!clip.paused) original?.play()?.catch(() => {});
+          }}
         ></video>
         <span class="tag left">Encoded</span>
         <span class="tag right">Original</span>
@@ -479,8 +521,13 @@
     color: var(--text);
   }
 
-  .ctl.play {
+  .ctl.play,
+  .ctl[aria-pressed="true"] {
     background: var(--raised-2);
+  }
+
+  .ctl[aria-pressed="true"] {
+    color: var(--green-light);
   }
 
   .time {
