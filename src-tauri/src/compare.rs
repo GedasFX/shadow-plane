@@ -22,6 +22,8 @@ pub struct Compare {
     pub key: String,
     // The frame rate the encode wrote: the grid the clip's frames are counted on.
     pub fps: f64,
+    // The original's own rate: half of its frame, not of the encode's, centres a seek.
+    pub source_fps: f64,
     pub pieces: Vec<Aligned>,
 }
 
@@ -61,6 +63,7 @@ where
     Ok(Compare {
         key: job.key,
         fps: fps(source.fps),
+        source_fps: source.fps,
         pieces,
     })
 }
@@ -121,6 +124,7 @@ mod tests {
 
         assert_eq!(found.key, KEY);
         assert_eq!(found.fps, 60.0);
+        assert_eq!(found.source_fps, 59.94);
         let first = Aligned {
             start_s: 10.0,
             end_s: 35.0,

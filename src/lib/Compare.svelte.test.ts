@@ -40,6 +40,7 @@ const row = {
 const data: CompareData = {
   key: row.key,
   fps: 60,
+  source_fps: 60,
   pieces: [
     { start_s: 10, end_s: 15, t0: 10.009 },
     { start_s: 30, end_s: 33, t0: 30.004 },

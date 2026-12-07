@@ -160,7 +160,7 @@ reading Deleted, with nothing to play.
 - Compare is a wipe alone: no side by side, no zoom. The clip is the master and plays its sound; the
   original, muted, follows it: exact on a seek, a step or a pause, resynced past five frames of drift
   while playing. The original's frame is its first one at or after the piece's start (what the encode's
-  cut kept), plus the frames into the piece, plus half a frame. The clip shows alone until the pieces
+  cut kept), plus the frames into the piece, plus half a source frame (frames counted on the encode's grid, which caps at 60 fps). The clip shows alone until the pieces
   arrive. The button is for a done clip with its file and an original still in the index.
 
 ## Which stage builds what

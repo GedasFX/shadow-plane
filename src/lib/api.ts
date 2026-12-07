@@ -88,8 +88,8 @@ export const JOB_PROGRESS = "job-progress";
 // null when it couldn't be read.
 export type Aligned = { start_s: number; end_s: number; t0: number | null };
 
-// What a wipe needs: the original's key, the frame rate the encode wrote, the pieces.
-export type Compare = { key: string; fps: number; pieces: Aligned[] };
+// What a wipe needs: the original's key, the frame rate the encode wrote and the original's own, the pieces.
+export type Compare = { key: string; fps: number; source_fps: number; pieces: Aligned[] };
 
 export type Scan = { sources: number; unreadable: number };
 

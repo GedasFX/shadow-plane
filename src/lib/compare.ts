@@ -11,15 +11,15 @@ export const clipFrame = (t: number, fps: number) => Math.floor(t * fps + 1e-6);
 export const clipLength = (pieces: Aligned[]) => pieces.reduce((sum, p) => sum + p.end_s - p.start_s, 0);
 
 // Where to seek the original so it shows the frame the clip shows at `t`: the piece's first frame in the
-// original (its start, until that is known), the frames into the piece, and half a frame so the seek
+// original (its start, until that is known), the frames into the piece (counted on the encode's grid), and half a source frame so the seek
 // lands inside the wanted frame rather than on its edge.
-export function originalTime(pieces: Aligned[], fps: number, t: number) {
+export function originalTime(pieces: Aligned[], fps: number, sourceFps: number, t: number) {
   const frame = Math.max(0, clipFrame(t, fps));
   let before = 0;
   for (const [i, p] of pieces.entries()) {
     const length = Math.round((p.end_s - p.start_s) * fps);
     if (frame < before + length || i === pieces.length - 1) {
-      return (p.t0 ?? p.start_s) + Math.max(0, frame - before) / fps + 0.5 / fps;
+      return (p.t0 ?? p.start_s) + Math.max(0, frame - before) / fps + 0.5 / sourceFps;
     }
     before += length;
   }
