@@ -142,11 +142,10 @@ reading Deleted, with nothing to play.
 - Delete asks first, as Discard does: "Delete this clip?", "Its file is deleted; its scores stay.",
   Cancel and a red Delete. Refused while the clip's job waits or runs. The job stays, marked deleted,
   with its measurement.
-- Compare opens over the screen: the clip against its original at the same moment, clip time mapped
-  back through its pieces in frames. Modes **Encoded · Original · Wipe · Side by side**: Wipe is one
-  picture with a divider (drag anywhere on it); Side by side shows the two at once, zoomed 1×, 2× or
-  4× together, panned by dragging, with an overview of the whole frame when zoomed. Below: back a
-  frame, play, forward a frame, the time, and the clip's bar with its pieces' joins. Esc closes.
+- Compare opens over the screen: a wipe, one picture with the clip left of a divider and the original
+  right of it, at the same moment (clip time mapped back through its pieces in frames); dragging
+  anywhere on the picture moves the divider. Below: back a frame, play, forward a frame, the time, and
+  the clip's bar with its pieces' joins. Esc closes.
 
 ## Which stage builds what
 
