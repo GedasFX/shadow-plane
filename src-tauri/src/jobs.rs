@@ -50,14 +50,17 @@ pub fn queue_clip(conn: &Connection, clip_id: i64) -> rusqlite::Result<()> {
     Ok(())
 }
 
-const JOBS: &str = "SELECT j.id, j.status, c.decision_source, c.title, c.game, c.great, c.best,
+// The columns `job` reads, in its order; a query may add its own after them.
+pub const COLUMNS: &str = "j.id, j.status, c.decision_source, c.title, c.game, c.great, c.best,
         coalesce(s.modified_ms, 0),
         (SELECT coalesce(sum(end_s - start_s), 0) FROM segment WHERE clip_id = c.id),
         (SELECT start_s FROM segment WHERE clip_id = c.id ORDER BY position LIMIT 1),
-        j.output, j.error, j.grade, j.next_setting
-     FROM job j JOIN clip c ON c.id = j.clip_id LEFT JOIN source s ON s.path = c.decision_source";
+        j.output, j.error, j.grade, j.next_setting";
 
-fn job(row: &rusqlite::Row) -> rusqlite::Result<Job> {
+pub const FROM: &str =
+    "FROM job j JOIN clip c ON c.id = j.clip_id LEFT JOIN source s ON s.path = c.decision_source";
+
+pub fn job(row: &rusqlite::Row) -> rusqlite::Result<Job> {
     let key: String = row.get(2)?;
     let title: Option<String> = row.get(3)?;
     let game: Option<String> = row.get(4)?;
@@ -93,7 +96,7 @@ fn job(row: &rusqlite::Row) -> rusqlite::Result<Job> {
 }
 
 fn jobs(conn: &Connection, filter: &str) -> rusqlite::Result<Vec<Job>> {
-    let mut rows = conn.prepare(&format!("{JOBS} {filter}"))?;
+    let mut rows = conn.prepare(&format!("SELECT {COLUMNS} {FROM} {filter}"))?;
     let rows = rows.query_map([], job)?;
 
     rows.collect()

@@ -9,6 +9,7 @@ mod encode_args;
 mod encoder;
 mod ffmpeg;
 mod files;
+mod history;
 mod jobs;
 mod library;
 mod media;
@@ -135,6 +136,21 @@ fn reencode(db: State<Db>, worker: State<Worker>, id: i64) -> Result<(), String>
     Ok(())
 }
 
+// Every finished clip, newest first. Async: it reads each file's size, which a NAS may make slow.
+#[tauri::command]
+async fn history(app: tauri::AppHandle) -> Result<Vec<history::Row>, String> {
+    let work = tauri::async_runtime::spawn_blocking(move || {
+        let db = app.state::<Db>();
+        let root =
+            settings::get(&db.0.lock().unwrap(), settings::LIBRARY).map_err(|e| e.to_string())?;
+        let root = root.ok_or("No library folder chosen yet")?;
+
+        history::list(&db.0, Path::new(&root)).map_err(|e| e.to_string())
+    });
+
+    work.await.map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 fn pause(worker: State<Worker>) -> Result<(), String> {
     worker.pause()
@@ -253,6 +269,7 @@ fn main() {
             queue,
             remove_job,
             reencode,
+            history,
             pause,
             resume,
             cancel_job,

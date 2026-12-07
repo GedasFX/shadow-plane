@@ -89,7 +89,7 @@ pub fn key(encoder: &'static str, game: &str, output_height: i64, source: &Probe
 }
 
 // The VMAF range an encode must land in: the mean inside lo..hi, the 1% low above the floor.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
 pub struct Band {
     pub lo: f64,
     pub hi: f64,
