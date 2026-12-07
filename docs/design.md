@@ -23,9 +23,10 @@ placeholder holds its place in the header).
 | `green-dark` | `#13301a` | green fills behind ranges and badges |
 | `green-line` | `#3a8f2c` | unselected ranges, dividers on green |
 | `red` | `#ff5b67` (text `#ff8a93`) | Discard and failures only |
-| `amber` | `#f0b429` | "which game is this?" only |
+| `amber` | `#f0b429` | "which game is this?"; a clip below its quality |
+| `blue` | `#7ab8ff` | a clip above its quality |
 
-- One accent. No other hue marks state; a second clip is told apart by its number, not a colour.
+- One accent. No other hue marks state, except a clip's grade (Saved green, Lower quality amber, Larger than needed blue, Failed red); a second clip is told apart by its number, not a colour.
 - Type: `Segoe UI Variable` (system UI); `Cascadia Code` for times, lengths and sizes, so digits keep
   one width.
 - Buttons are icons with a tooltip; Save is the only button with a word. Player buttons are 34 px,
@@ -51,6 +52,11 @@ placeholder holds its place in the header).
   read `m:ss` (`h:mm:ss` past an hour), percentages are whole numbers.
 - Clicking the chip opens a popover: **Now** (pause, cancel), **Up next** (remove), **Done** (the
   last 5, each with play), and "Show all history".
+- A Done row's state reads **Saved** (green), **Lower quality** (amber), **Larger than needed** (blue) or
+  **Failed** (red); a clip whose quality couldn't be measured reads Saved, dim. A clip off its band
+  with a next setting has a re-encode icon at the row's end (tooltip: "Encode again at higher quality"
+  or "Encode again, smaller"); without one the words' tooltip says "Already at the best setting" or
+  "Already at the smallest setting". Up next shows a re-encode with the same arrow before its name.
 - Paused with nothing running (a cancel while paused), **Now** shows only "Paused" and Resume. A done
   job's play opens its file in the default video player; a failed one has no file to play.
 - A removed job is cancelled and shows nowhere; Done lists only finished and failed jobs. Discarding a video drops its jobs.

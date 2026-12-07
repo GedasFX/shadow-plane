@@ -1,6 +1,17 @@
 import { expect, test } from "vitest";
 import type { Job, JobProgress, Queue } from "./api";
-import { chipText, failures, newestFailure, nowText, percent, phase, timeLeft, waiting } from "./jobs";
+import {
+  chipText,
+  doneState,
+  encodingAgain,
+  failures,
+  newestFailure,
+  nowText,
+  percent,
+  phase,
+  timeLeft,
+  waiting,
+} from "./jobs";
 
 const job = (id: number, status: Job["status"] = "pending"): Job => ({
   id,
@@ -85,4 +96,50 @@ test("the popover's line names the phase and the time left", () => {
   expect(nowText(running, progress({ phase: "check" }))).toBe("Checking · 1:12 left");
   expect(nowText(running, progress({ left_s: null }))).toBe("Encoding");
   expect(nowText({ ...running, paused: true }, progress())).toBe("Paused");
+});
+
+const done = (extra: Partial<Job>): Job => ({ ...job(1, "done"), ...extra });
+
+test("a green clip reads Saved in green, a low one amber with its way to go again", () => {
+  expect(doneState(done({ grade: "green" }))).toEqual({ words: "Saved", tone: "ok", tip: "", again: null });
+  expect(doneState(done({ grade: "low", can_reencode: true }))).toEqual({
+    words: "Lower quality",
+    tone: "amber",
+    tip: "It came out below its quality",
+    again: "Encode again at higher quality",
+  });
+});
+
+test("a high clip reads Larger than needed in blue and goes again smaller", () => {
+  expect(doneState(done({ grade: "high", can_reencode: true }))).toEqual({
+    words: "Larger than needed",
+    tone: "blue",
+    tip: "It came out above its quality",
+    again: "Encode again, smaller",
+  });
+});
+
+test("a clip off its band with no next setting keeps the words and offers nothing", () => {
+  expect(doneState(done({ grade: "low" }))).toMatchObject({ tip: "Already at the best setting", again: null });
+  expect(doneState(done({ grade: "high" }))).toMatchObject({ tip: "Already at the smallest setting", again: null });
+});
+
+test("a clip with no grade reads Saved in dim and a failed one Failed with its error", () => {
+  expect(doneState(done({}))).toEqual({
+    words: "Saved",
+    tone: "dim",
+    tip: "Its quality couldn't be measured",
+    again: null,
+  });
+  const failed = { ...job(2, "failed"), error: "disk full", grade: "low" as const, can_reencode: true };
+  expect(doneState(failed)).toEqual({ words: "Failed", tone: "fail", tip: "disk full", again: null });
+});
+
+test("only a pending job with its file is encoding again, and its grade says which way", () => {
+  const output = "_Processed/PEAK/x.mp4";
+
+  expect(encodingAgain(job(1))).toBeNull();
+  expect(encodingAgain({ ...job(1), output, grade: "low" })).toBe("Encoding again at higher quality");
+  expect(encodingAgain({ ...job(1), output, grade: "high" })).toBe("Encoding again, smaller");
+  expect(encodingAgain({ ...job(1, "done"), output })).toBeNull();
 });

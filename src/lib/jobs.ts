@@ -71,3 +71,44 @@ export function nowText(queue: Queue, progress: JobProgress | null) {
 
   return left && (p === "encode" || p === "check") ? `${NAMES[p]} · ${left} left` : NAMES[p];
 }
+
+export type Tone = "ok" | "amber" | "blue" | "fail" | "dim";
+
+// The Done row's state slot: its words, colour, tooltip, and the re-encode icon's tooltip when the clip can go again.
+export function doneState(job: Job): { words: string; tone: Tone; tip: string; again: string | null } {
+  if (job.status === "failed") return { words: "Failed", tone: "fail", tip: job.error ?? "", again: null };
+  if (job.grade === "low") {
+    const best = "Already at the best setting";
+
+    return job.can_reencode
+      ? {
+          words: "Lower quality",
+          tone: "amber",
+          tip: "It came out below its quality",
+          again: "Encode again at higher quality",
+        }
+      : { words: "Lower quality", tone: "amber", tip: best, again: null };
+  }
+  if (job.grade === "high") {
+    const smallest = "Already at the smallest setting";
+
+    return job.can_reencode
+      ? {
+          words: "Larger than needed",
+          tone: "blue",
+          tip: "It came out above its quality",
+          again: "Encode again, smaller",
+        }
+      : { words: "Larger than needed", tone: "blue", tip: smallest, again: null };
+  }
+  if (job.grade === "green") return { words: "Saved", tone: "ok", tip: "", again: null };
+
+  return { words: "Saved", tone: "dim", tip: "Its quality couldn't be measured", again: null };
+}
+
+// An Up next job that already has its file is a re-encode; its grade says which way it goes.
+export function encodingAgain(job: Job) {
+  if (job.status !== "pending" || !job.output) return null;
+
+  return job.grade === "high" ? "Encoding again, smaller" : "Encoding again at higher quality";
+}

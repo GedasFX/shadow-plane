@@ -1,6 +1,17 @@
 <script lang="ts">
-  import { cancelJob, type Job, pause, play, removeJob, resume, thumbUrl } from "./api";
-  import { chipText, failures, newestFailure, nowText, percent, phase, timeLeft, waiting } from "./jobs";
+  import { cancelJob, type Job, pause, play, reencode, removeJob, resume, thumbUrl } from "./api";
+  import {
+    chipText,
+    doneState,
+    encodingAgain,
+    failures,
+    newestFailure,
+    nowText,
+    percent,
+    phase,
+    timeLeft,
+    waiting,
+  } from "./jobs";
   import { store } from "./jobs.svelte";
   import { formatLength } from "./library";
 
@@ -12,6 +23,7 @@
     saved: "M5 12.5l4.5 4.5L19 7",
     idle: "M6 12h12",
   };
+  const AGAIN = ["M20 12a8 8 0 1 1-2.3-5.7", "M20 4v5h-5"];
 
   let open = $state(false);
   let error = $state("");
@@ -147,7 +159,23 @@
           <h3>Up next</h3>
           <ul>
             {#each q.pending as job (job.id)}
+              {@const again = encodingAgain(job)}
               <li class="row">
+                {#if again}
+                  <svg
+                    role="img"
+                    aria-label="Encoding again"
+                    width="13"
+                    height="13"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="var(--dim)"
+                    stroke-width="2.2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    style="flex: none"><title>{again}</title><path d={AGAIN[0]} /><path d={AGAIN[1]} /></svg
+                  >
+                {/if}
                 <span class="name">{title(job)}</span>
                 <span class="mono">{formatLength(job.kept_s)}</span>
                 <button
@@ -175,6 +203,7 @@
           <h3>Done</h3>
           <ul>
             {#each q.done as job (job.id)}
+              {@const state = doneState(job)}
               <li class="row">
                 <button
                   class="play"
@@ -188,10 +217,28 @@
                   >
                 </button>
                 <span class="name">{title(job)}</span>
-                {#if job.status === "failed"}
-                  <span class="state fail" title={job.error ?? ""}>Failed</span>
+                <span class="state {state.tone}" title={state.tip}>{state.words}</span>
+                {#if state.again}
+                  <button
+                    class="small redo"
+                    aria-label={state.again}
+                    title={state.again}
+                    onclick={() => run(() => reencode(job.id))}
+                  >
+                    <svg
+                      aria-hidden="true"
+                      width="13"
+                      height="13"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2.2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"><path d={AGAIN[0]} /><path d={AGAIN[1]} /></svg
+                    >
+                  </button>
                 {:else}
-                  <span class="state">Saved</span>
+                  <span class="slot"></span>
                 {/if}
               </li>
             {/each}
@@ -425,12 +472,40 @@
   }
 
   .state {
-    color: var(--dim);
     font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .state.ok {
+    color: var(--green-light);
+  }
+
+  .state.amber {
+    color: var(--amber);
+  }
+
+  .state.blue {
+    color: var(--blue);
   }
 
   .state.fail {
     color: var(--red-text);
+  }
+
+  .state.dim {
+    color: var(--dim);
+  }
+
+  .redo {
+    flex: none;
+    background: var(--raised-2);
+    color: var(--text);
+  }
+
+  .slot {
+    flex: none;
+    width: 24px;
   }
 
   .empty {

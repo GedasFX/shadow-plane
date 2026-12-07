@@ -173,6 +173,85 @@ test("Done lists each job with play and its state", async () => {
   expect(calls).toEqual([["play", { id: 8 }]]);
 });
 
+const state = (words: string) => screen.getByText(words);
+
+test("each Done state shows its words, colour and tooltip", async () => {
+  const output = "_Processed/PEAK/x.mp4";
+  app({
+    done: [
+      job(1, "done", { output, grade: "green" }),
+      job(2, "done", { output, grade: "low", can_reencode: true }),
+      job(3, "done", { output, grade: "high", can_reencode: true }),
+      job(4, "failed", { error: "disk full" }),
+      job(5, "done", { output }),
+    ],
+  });
+  render(JobChip);
+  await fireEvent.click(chip());
+
+  const classes = (el: HTMLElement) => [...el.classList].filter((c) => !c.startsWith("svelte-"));
+  expect(classes(state("Lower quality"))).toEqual(["state", "amber"]);
+  expect(state("Lower quality").title).toBe("It came out below its quality");
+  expect(classes(state("Larger than needed"))).toEqual(["state", "blue"]);
+  expect(state("Larger than needed").title).toBe("It came out above its quality");
+  expect(classes(state("Failed"))).toEqual(["state", "fail"]);
+  const saved = screen.getAllByText("Saved");
+  expect(saved.map(classes)).toEqual([
+    ["state", "ok"],
+    ["state", "dim"],
+  ]);
+  expect(saved[1].title).toBe("Its quality couldn't be measured");
+});
+
+test("a clip off its band with no next setting has its words and no icon", async () => {
+  app({
+    done: [job(1, "done", { output: "x.mp4", grade: "low" }), job(2, "done", { output: "y.mp4", grade: "high" })],
+  });
+  render(JobChip);
+  await fireEvent.click(chip());
+
+  expect(state("Lower quality").title).toBe("Already at the best setting");
+  expect(state("Larger than needed").title).toBe("Already at the smallest setting");
+  expect(screen.queryByRole("button", { name: /^Encode again/ })).toBeNull();
+});
+
+test("the re-encode icon is only on a clip that can go again, and a click queues it", async () => {
+  const output = "_Processed/PEAK/x.mp4";
+  const calls = app({
+    done: [
+      job(1, "done", { output, grade: "green" }),
+      job(2, "done", { output, grade: "low", can_reencode: true }),
+      job(3, "done", { output, grade: "high", can_reencode: true }),
+    ],
+  });
+  render(JobChip);
+  await fireEvent.click(chip());
+
+  const icons = screen.getAllByRole("button", { name: /^Encode again/ }) as HTMLButtonElement[];
+  expect(icons.map((i) => i.title)).toEqual(["Encode again at higher quality", "Encode again, smaller"]);
+  await fireEvent.click(icons[1]);
+
+  expect(calls).toEqual([["reencode", { id: 3 }]]);
+});
+
+test("Up next shows a re-encode with an arrow, which way it goes in its tooltip", async () => {
+  app({
+    pending: [
+      job(1, "pending", { output: "x.mp4", grade: "low" }),
+      job(2, "pending", { output: "y.mp4", grade: "high" }),
+      job(3),
+    ],
+  });
+  render(JobChip);
+  await fireEvent.click(chip());
+
+  const arrows = screen.getAllByRole("img", { name: "Encoding again" });
+  expect(arrows.map((a) => a.querySelector("title")?.textContent)).toEqual([
+    "Encoding again at higher quality",
+    "Encoding again, smaller",
+  ]);
+});
+
 test("a command that fails shows its error", async () => {
   store.queue = { running: null, pending: [], done: [job(8, "done", { output: "x.mp4" })], paused: false };
   mockIPC(() => {
