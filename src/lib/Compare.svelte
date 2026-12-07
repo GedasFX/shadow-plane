@@ -23,7 +23,9 @@
   let at = $state(0.5);
   let aspect = $state("16 / 9");
   let asked = false;
-  let start: number | undefined;
+  // The time of the first painted frame, known once the load's probe seek has painted; nothing moves before.
+  let start = $state<number>();
+  let probing = false;
   // The frame last asked for, so a held arrow key steps on before the picture catches up.
   let aimed = 0;
 
@@ -37,7 +39,10 @@
     let id = 0;
     const watch = () => {
       id = clip.requestVideoFrameCallback((_, meta) => {
-        start ??= meta.mediaTime;
+        if (probing) {
+          probing = false;
+          start = meta.mediaTime;
+        }
         shown(meta.mediaTime);
         watch();
       });
@@ -65,11 +70,17 @@
       .catch((e) => (error = `Couldn't compare: ${e}`));
   }
 
+  // A seek always paints a frame, even paused: the one for this seek is the clip's first.
+  function probe() {
+    probing = true;
+    clip.currentTime = 0;
+  }
+
   // The frame on screen: `currentTime` only says what was asked for, `mediaTime` what is painted.
   function shown(mediaTime: number) {
-    if (clip.seeking) return;
+    if (clip.seeking || start === undefined) return;
 
-    frame = Math.max(0, clipFrame(mediaTime, fps, start ?? 0));
+    frame = Math.max(0, clipFrame(mediaTime, fps, start));
     aimed = frame;
     follow(clip.paused);
   }
@@ -89,6 +100,8 @@
   };
 
   function play() {
+    if (start === undefined) return;
+
     follow(true);
     clip.play()?.catch(() => {});
     original?.play()?.catch(() => {});
@@ -102,11 +115,15 @@
   }
 
   function seek(t: number) {
+    if (start === undefined) return;
+
     pause();
     goTo(stepFrame(Math.floor(t * fps), 0, fps, length));
   }
 
   function step(dir: number) {
+    if (start === undefined) return;
+
     pause();
     goTo(stepFrame(aimed, dir, fps, length));
   }
@@ -216,6 +233,7 @@
         src={clipUrl(row.id)}
         preload="auto"
         onloadedmetadata={sized}
+        onloadeddata={probe}
         onplay={() => (playing = true)}
         onpause={() => {
           playing = false;
@@ -267,7 +285,13 @@
   </div>
 
   <div class="controls">
-    <button class="ctl" onclick={() => step(-1)} aria-label="Back a frame" title="Back a frame (Left)">
+    <button
+      class="ctl"
+      disabled={start === undefined}
+      onclick={() => step(-1)}
+      aria-label="Back a frame"
+      title="Back a frame (Left)"
+    >
       <svg
         aria-hidden="true"
         width="20"
@@ -282,6 +306,7 @@
     </button>
     <button
       class="ctl play"
+      disabled={start === undefined}
       onclick={toggle}
       aria-label={playing ? "Pause" : "Play"}
       title="{playing ? 'Pause' : 'Play'} (Space)"
@@ -302,7 +327,13 @@
         >
       {/if}
     </button>
-    <button class="ctl" onclick={() => step(1)} aria-label="Forward a frame" title="Forward a frame (Right)">
+    <button
+      class="ctl"
+      disabled={start === undefined}
+      onclick={() => step(1)}
+      aria-label="Forward a frame"
+      title="Forward a frame (Right)"
+    >
       <svg
         aria-hidden="true"
         width="20"

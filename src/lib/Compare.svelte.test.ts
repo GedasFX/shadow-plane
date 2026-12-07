@@ -72,6 +72,7 @@ function open(compared = false, extra: Partial<HistoryRow> = {}) {
 async function opened(compared = true) {
   const view = open(compared);
   if (compared) await screen.findByRole("slider");
+  await fireEvent(view.videos()[0], new Event("loadeddata"));
   await paint(view.videos()[0], START);
 
   return view;
@@ -147,6 +148,34 @@ test("frames count from the first painted frame, not from 0", async () => {
   expect(screen.getByLabelText("Time").textContent).toBe("0:02.30 / 0:08.00");
   // 10.009 + 150/60 + 1/120
   expect(videos()[1].currentTime).toBeCloseTo(12.517333, 4);
+});
+
+test("until the first frame is known, nothing moves, and only the load's own seek sets it", async () => {
+  const { videos } = open(true);
+  await screen.findByRole("slider");
+  const clip = videos()[0];
+  const play = vi.spyOn(clip, "play");
+
+  // A paint before the load's seek, then a step, Space and the bar: none counts or moves
+  await paint(clip, 5);
+  await fireEvent.click(screen.getByRole("button", { name: "Forward a frame" }));
+  await fireEvent.keyDown(window, { key: "ArrowRight" });
+  await fireEvent.keyDown(window, { key: " " });
+  expect(clip.currentTime).toBe(0);
+  expect(play).not.toHaveBeenCalled();
+  expect(screen.getByLabelText("Time").textContent).toBe("0:00.00 / 0:08.00");
+
+  // The load's seek paints frame 0 at 0.016: that is the start
+  await fireEvent(clip, new Event("loadeddata"));
+  expect(clip.currentTime).toBe(0);
+  await paint(clip, 0.016);
+  await fireEvent.keyDown(window, { key: "ArrowRight" });
+  // Frame 1's middle: 0.016 + 1.5 / 60
+  expect(clip.currentTime).toBeCloseTo(0.041, 4);
+
+  // A paint from that user seek is frame 1, not a new start
+  await paint(clip, 0.016 + 1 / 60);
+  expect(screen.getByLabelText("Time").textContent).toBe("0:00.01 / 0:08.00");
 });
 
 test("held steps go on from the frame asked for, before the picture catches up", async () => {

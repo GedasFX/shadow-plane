@@ -171,7 +171,8 @@ reading Deleted, with nothing to play.
   exact when paused, resynced past five frames of drift while playing. The original's frame is its first one at or
   after the piece's start (what the encode's cut kept), plus the frames into the piece, plus half a source frame
   (frames counted on the encode's grid, which caps at 60 fps).
-- The clip's frames are counted from its first painted frame (`mediaTime` after it loads): frame `k` paints at
+- The clip's frames are counted from its first painted frame (`mediaTime` of the frame the load's own seek to 0 paints;
+  the controls and keys wait for it, about 100 ms): frame `k` paints at
   `start + k / fps` and is sought at its middle. A single piece's file starts a little after 0.
   The popover's Done rows keep their play, opening the default video player.
 
