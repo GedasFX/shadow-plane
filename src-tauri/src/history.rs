@@ -1,8 +1,10 @@
 use crate::jobs::{self, Job};
 use crate::media;
 use crate::quality::{self, Band};
+use crate::review::Error;
 use rusqlite::Connection;
 use serde::Serialize;
+use std::ffi::OsString;
 use std::fs;
 use std::path::Path;
 use std::sync::Mutex;
@@ -77,6 +79,17 @@ pub fn list(db: &Mutex<Connection>, root: &Path) -> rusqlite::Result<Vec<Row>> {
     }
 
     Ok(rows)
+}
+
+// Explorer's arguments to open the folder of a done job's file with it selected. The file must sit
+// below the library folder; Explorer wants backslashes.
+pub fn show_args(conn: &Connection, root: &Path, id: i64) -> Result<[OsString; 2], Error> {
+    let job = jobs::get(conn, id)?.ok_or(Error::Invalid("job.id.unknown"))?;
+    let output = job.output.ok_or(Error::Invalid("job.output.missing"))?;
+    let file = media::below(root, &output).ok_or(Error::Invalid("job.output.outside"))?;
+    let file = file.to_string_lossy().replace('/', "\\");
+
+    Ok(["/select,".into(), file.into()])
 }
 
 #[cfg(test)]
@@ -223,5 +236,38 @@ mod tests {
 
         let sizes: Vec<_> = rows.iter().map(|r| r.size).collect();
         assert_eq!(sizes, [Some(5), None, None]);
+    }
+
+    #[test]
+    fn explorer_selects_the_file_with_backslashes() {
+        let mut conn = library();
+        save(&mut conn, "a", &[(1.0, 2.0)]);
+        conn.execute(
+            "UPDATE job SET status = 'done', output = '_Processed/PEAK/a b.mp4' WHERE id = 1",
+            [],
+        )
+        .unwrap();
+
+        let args = show_args(&conn, Path::new("Z:/Clips"), 1).unwrap();
+
+        assert_eq!(args, ["/select,", "Z:\\Clips\\_Processed\\PEAK\\a b.mp4"]);
+    }
+
+    #[test]
+    fn a_file_outside_the_library_or_none_is_refused() {
+        let mut conn = library();
+        save(&mut conn, "a", &[(1.0, 2.0)]);
+        let refused = |conn: &Connection, id| match show_args(conn, Path::new("Z:/Clips"), id) {
+            Err(Error::Invalid(code)) => code,
+            other => panic!("expected a refusal, got {other:?}"),
+        };
+        assert_eq!(refused(&conn, 1), "job.output.missing");
+        assert_eq!(refused(&conn, 2), "job.id.unknown");
+
+        for output in ["../a.mp4", "/etc/passwd", "_Processed/../../a.mp4"] {
+            conn.execute("UPDATE job SET output = ?1 WHERE id = 1", [output])
+                .unwrap();
+            assert_eq!(refused(&conn, 1), "job.output.outside", "{output}");
+        }
     }
 }

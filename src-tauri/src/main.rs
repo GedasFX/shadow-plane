@@ -181,6 +181,22 @@ fn play(app: tauri::AppHandle, db: State<Db>, id: i64) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+// A done job's file, selected in Explorer.
+#[tauri::command]
+fn show_in_folder(db: State<Db>, id: i64) -> Result<(), String> {
+    let conn = db.0.lock().unwrap();
+    let root = settings::get(&conn, settings::LIBRARY).map_err(|e| e.to_string())?;
+    let root = root.ok_or("No library folder chosen yet")?;
+    let args = history::show_args(&conn, Path::new(&root), id).map_err(|e| e.to_string())?;
+    drop(conn);
+
+    std::process::Command::new("explorer.exe")
+        .args(args)
+        .spawn()
+        .map(drop)
+        .map_err(|e| e.to_string())
+}
+
 // Async, so the dialog blocks a worker thread rather than the window's.
 #[tauri::command]
 async fn choose_library(
@@ -273,7 +289,8 @@ fn main() {
             pause,
             resume,
             cancel_job,
-            play
+            play,
+            show_in_folder
         ])
         .run(tauri::generate_context!())
         .expect("Shadow Plane failed to start");
