@@ -7,8 +7,15 @@
     video,
     open = false,
     onopen,
+    onclip,
     ontoggle,
-  }: { video: Video; open?: boolean; onopen: (key: string) => void; ontoggle: (key: string | null) => void } = $props();
+  }: {
+    video: Video;
+    open?: boolean;
+    onopen: (key: string) => void;
+    onclip: (id: number) => void;
+    ontoggle: (key: string | null) => void;
+  } = $props();
 
   let root: HTMLElement;
 
@@ -67,7 +74,7 @@
       {video.saved_clips}
     </button>
     {#if open}
-      <VideoClips videoKey={video.key} />
+      <VideoClips videoKey={video.key} {onclip} />
     {/if}
   {/if}
 </div>

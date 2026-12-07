@@ -1,6 +1,6 @@
 <script lang="ts">
   import { listen } from "@tauri-apps/api/event";
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { clipThumbUrl, deleteClip, type HistoryRow, history, QUEUE_CHANGED, reencode, showInFolder } from "./api";
   import Compare from "./Compare.svelte";
   import GamesFilter from "./GamesFilter.svelte";
@@ -32,9 +32,10 @@
   let pickedId = $state<number | null>(null);
   let confirmingId = $state<number | null>(null);
   let viewing = $state<{ id: number; compared: boolean } | null>(null);
+  let root: HTMLElement;
 
-  // `shown`: this tab is the one on screen.
-  let { shown: onscreen = true }: { shown?: boolean } = $props();
+  // `shown`: this tab is the one on screen. `reveal`: a clip to pick, from the Library (a new object each time).
+  let { shown: onscreen = true, reveal = null }: { shown?: boolean; reveal?: { id: number } | null } = $props();
 
   const listed = $derived(filterHistory(rows, { filter, search, games }));
   const groups = $derived(groupByDay(listed, new Date()));
@@ -62,6 +63,19 @@
 
   $effect(() => {
     if (!onscreen) viewing = null;
+  });
+
+  // Show the clip: clear what could hide it, pick it, and bring its row into view.
+  $effect(() => {
+    if (!reveal) return;
+
+    const id = reveal.id;
+    filter = "all";
+    search = "";
+    games = [];
+    confirmingId = null;
+    pickedId = id;
+    tick().then(() => root.querySelector(`[data-id="${id}"]`)?.scrollIntoView?.({ block: "center" }));
   });
 
   onMount(() => {
@@ -134,7 +148,7 @@
   </button>
 {/snippet}
 
-<div class="history">
+<div class="history" bind:this={root}>
   <main>
     <div class="body">
       <div class="toolbar">
@@ -167,7 +181,7 @@
           {#each group.rows as r (r.id)}
             {@const grade = gradeOf(r)}
             {@const gain = saving(r)}
-            <li class="row" class:picked={r.id === pickedId} class:gone={r.deleted}>
+            <li class="row" data-id={r.id} class:picked={r.id === pickedId} class:gone={r.deleted}>
               <button
                 class="pick"
                 aria-label="Details: {name(r)}"

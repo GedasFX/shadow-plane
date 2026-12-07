@@ -12,6 +12,7 @@
 
   let screen = $state<Screen>("library");
   let open = $state<string | null>(null);
+  let reveal = $state<{ id: number } | null>(null);
   let version = $state("");
   let notice = $state<{ kind: "saved" | "discarded" | "error"; text: string } | null>(null);
   let noticeTimer: ReturnType<typeof setTimeout>;
@@ -23,6 +24,11 @@
   function openVideo(key: string | null) {
     open = key;
     screen = key ? "review" : "library";
+  }
+
+  function openClip(id: number) {
+    reveal = { id };
+    screen = "history";
   }
 
   function notify(kind: "saved" | "discarded" | "error", text: string) {
@@ -47,13 +53,13 @@
   <Header {screen} {version} {video} {nav} onscreen={(s) => (screen = s)} onstep={openVideo} />
   <!-- Library and History stay mounted behind the others, so their filters survive a tab switch. -->
   <div class="screen" hidden={screen !== "library"}>
-    <Library onopen={openVideo} />
+    <Library onopen={openVideo} onclip={openClip} />
   </div>
   {#if screen === "review"}
     <Review {open} onopen={openVideo} onnotice={notify} />
   {/if}
   <div class="screen" hidden={screen !== "history"}>
-    <History shown={screen === "history"} />
+    <History shown={screen === "history"} {reveal} />
   </div>
   {#if notice}
     <div class="toast {notice.kind}" role="status">

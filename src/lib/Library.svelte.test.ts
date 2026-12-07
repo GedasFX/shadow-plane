@@ -35,11 +35,12 @@ type Handlers = {
   scan?: () => unknown;
   videos?: () => Video[];
   clips?: HistoryRow[];
+  onclip?: (id: number) => void;
 };
 
 function app(
   onopen = vi.fn(),
-  { saved = "Z:\\Shadowplays", picked = null, scan, videos = () => all, clips = [] }: Handlers = {},
+  { saved = "Z:\\Shadowplays", picked = null, scan, videos = () => all, clips = [], onclip = vi.fn() }: Handlers = {},
 ) {
   const calls: unknown[] = [];
   mockIPC((cmd, args) => {
@@ -57,7 +58,7 @@ function app(
         return clips;
     }
   });
-  render(Library, { onopen });
+  render(Library, { onopen, onclip });
 
   return calls;
 }
@@ -231,15 +232,17 @@ test("the saved badge opens the video's clips without opening Review", async () 
   expect(onopen).not.toHaveBeenCalled();
 });
 
-test("play and show in folder act on the clip's job", async () => {
-  const calls = app(vi.fn(), { clips: [clip(7)] });
+test("a clip's line opens it in History, and show in folder acts on its job", async () => {
+  const onclip = vi.fn();
+  const calls = app(vi.fn(), { clips: [clip(7, { title: "Photo finish" })], onclip });
   await fireEvent.click(await saved());
   const list = await screen.findByRole("dialog");
 
-  await fireEvent.click(within(list).getByRole("button", { name: "Play in your video player" }));
+  expect(within(list).queryByRole("button", { name: /^Play/ })).toBeNull();
+  await fireEvent.click(within(list).getByRole("button", { name: "Open in History: Photo finish" }));
   await fireEvent.click(within(list).getByRole("button", { name: "Show in folder" }));
 
-  expect(calls).toContainEqual(["play", { id: 7 }]);
+  expect(onclip).toHaveBeenCalledWith(7);
   expect(calls).toContainEqual(["show_in_folder", { id: 7 }]);
 });
 
@@ -249,7 +252,6 @@ test("a clip not encoded yet reads Waiting with nothing to play or show", async 
   const list = await screen.findByRole("dialog");
 
   expect(within(list).getByText("Waiting")).toBeTruthy();
-  expect(within(list).queryByRole("button", { name: "Play in your video player" })).toBeNull();
   expect(within(list).queryByRole("button", { name: "Show in folder" })).toBeNull();
 });
 
@@ -259,7 +261,6 @@ test("a deleted clip reads Deleted with nothing to play or show", async () => {
   const list = await screen.findByRole("dialog");
 
   expect(within(list).getByText("Deleted")).toBeTruthy();
-  expect(within(list).queryByRole("button", { name: "Play in your video player" })).toBeNull();
   expect(within(list).queryByRole("button", { name: "Show in folder" })).toBeNull();
 });
 

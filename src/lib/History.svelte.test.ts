@@ -390,6 +390,22 @@ test("leaving the tab closes the viewer", async () => {
   expect(screen.queryByRole("region", { name: "Clip viewer" })).toBeNull();
 });
 
+test("a revealed clip is picked after the search, filter and games that hid it are cleared", async () => {
+  app();
+  const { rerender } = render(History, { shown: true, reveal: null });
+  await screen.findByRole("button", { name: "Details: Photo finish" });
+  await fireEvent.input(screen.getByLabelText("Find a clip"), { target: { value: "dodged" } });
+  await fireEvent.click(screen.getByRole("button", { name: "Failed" }));
+  expect(screen.queryAllByRole("button", { name: /^Details: / })).toEqual([]);
+
+  await rerender({ shown: true, reveal: { id: 1 } });
+
+  expect(titles()).toHaveLength(4);
+  expect((screen.getByLabelText("Find a clip") as HTMLInputElement).value).toBe("");
+  expect(screen.getByRole("complementary", { name: "Photo finish" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Details: Photo finish" }).getAttribute("aria-pressed")).toBe("true");
+});
+
 test("a deleted clip, a lost file or a gone original has no compare button", async () => {
   app(() => [...rows, gone, row(7, { title: "No original", original_size: null, finished_at: yesterday() })]);
   render(History);

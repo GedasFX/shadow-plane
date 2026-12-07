@@ -1,10 +1,10 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { type HistoryRow, play, showInFolder, videoClips } from "./api";
+  import { type HistoryRow, showInFolder, videoClips } from "./api";
   import { canPlay, clipState } from "./history";
   import { formatLength } from "./library";
 
-  let { videoKey }: { videoKey: string } = $props();
+  let { videoKey, onclip }: { videoKey: string; onclip: (id: number) => void } = $props();
 
   let clips = $state<HistoryRow[]>([]);
   let error = $state("");
@@ -25,27 +25,13 @@
   {#each clips as clip (clip.id)}
     {@const state = clipState(clip)}
     <div class="clip">
-      {#if canPlay(clip)}
-        <button
-          class="play"
-          aria-label="Play in your video player"
-          title="Play in your video player"
-          onclick={() => run(() => play(clip.id))}
-        >
-          <svg aria-hidden="true" width="11" height="11" viewBox="0 0 24 24" fill="currentColor"
-            ><path d="M7 4.5v15l12-7.5z" /></svg
-          >
-        </button>
-      {:else}
-        <span class="slot"></span>
-      {/if}
-      <span class="text">
+      <button class="text" aria-label="Open in History: {clip.title || clip.file_name}" onclick={() => onclip(clip.id)}>
         <span class="title">{clip.title || clip.file_name}</span>
         <span class="line">
           <span class="length">{formatLength(clip.kept_s)}</span>
           <span class="state {state.tone}">{state.words}</span>
         </span>
-      </span>
+      </button>
       {#if canPlay(clip)}
         <button
           class="folder"
@@ -98,20 +84,6 @@
     background: var(--raised-2);
   }
 
-  .play,
-  .slot {
-    flex: none;
-    display: grid;
-    place-items: center;
-    width: 28px;
-    height: 28px;
-    border-radius: 50%;
-  }
-
-  .play {
-    background: var(--raised-2);
-  }
-
   .folder {
     flex: none;
     display: grid;
@@ -124,6 +96,7 @@
 
   .text {
     flex: 1;
+    text-align: left;
     min-width: 0;
     display: flex;
     flex-direction: column;

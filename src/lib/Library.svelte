@@ -6,7 +6,7 @@
   import VideoCard from "./VideoCard.svelte";
   import { refresh, store } from "./videos.svelte";
 
-  let { onopen }: { onopen: (key: string) => void } = $props();
+  let { onopen, onclip }: { onopen: (key: string) => void; onclip: (id: number) => void } = $props();
 
   // undefined until the saved folder is read; null when none is chosen.
   let folder = $state<string | null>();
@@ -121,7 +121,7 @@
         <h2>{group.name} <span>{group.videos.length}</span></h2>
         <div class="grid">
           {#each group.videos as video (video.key)}
-            <VideoCard {video} {onopen} open={clipsOf === video.key} ontoggle={(key) => (clipsOf = key)} />
+            <VideoCard {video} {onopen} {onclip} open={clipsOf === video.key} ontoggle={(key) => (clipsOf = key)} />
           {/each}
         </div>
       {:else}

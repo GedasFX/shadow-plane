@@ -93,9 +93,11 @@ saved clips, or a bin icon (dimmed) for a discarded video.
 Binned videos (in `_Bin/<Game>/`) stay listed, with thumbnails, playable and clippable; nothing deletes from `_Bin`.
 A saved video's ✓ is a button of its own beside the card, with the clip count (tooltip "Its clips"); the card itself
 still opens Review. It opens a popover under it, loaded on each open and not following the queue: a line per clip
-in clip order, every job but a cancelled one: play in the default video player (only with a file), the title, the
+in clip order, every job but a cancelled one: the title, the
 length, the state in its colour (the grade as a Done row; **Waiting** or **Encoding**, dim, for a job not yet
-encoded; **Failed**; **Deleted**), show in folder (only with a file). Esc, a click outside or the ✓ again closes
+encoded; **Failed**; **Deleted**), show in folder (only with a file). Clicking a clip's line opens History with
+that clip picked, its panel open and its row scrolled into view; History's search, filter and games reset first, so
+the clip is shown. The line has no play button. Esc, a click outside or the ✓ again closes
 it; one is open at a time.
 
 - Starts on To review. Search matches the file name and the game; a game's count follows the status
