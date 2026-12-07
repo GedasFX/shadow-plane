@@ -16,7 +16,7 @@ pub struct Row {
     #[serde(flatten)]
     pub job: Job,
     // UTC, RFC 3339.
-    pub finished_at: Option<String>,
+    pub finished_at: String,
     // The original's size; None once it has left the index.
     pub original_size: Option<i64>,
     pub binned: bool,
@@ -38,7 +38,7 @@ const SHOWN: &str = "WHERE j.status IN ('done', 'failed') OR (j.status IN ('pend
 
 fn rows(conn: &Connection) -> rusqlite::Result<Vec<Row>> {
     let sql = format!(
-        "SELECT {}, j.finished_at, j.encoder, j.setting, j.vmaf_mean, j.vmaf_p1, s.size, coalesce(s.binned, 0)
+        "SELECT {}, coalesce(j.finished_at, ''), j.encoder, j.setting, j.vmaf_mean, j.vmaf_p1, s.size, coalesce(s.binned, 0)
          {} {SHOWN}",
         jobs::COLUMNS,
         jobs::FROM
@@ -146,7 +146,7 @@ mod tests {
 
         assert_eq!(titles(&rows), ["new", "failed", "old"]);
         assert_eq!(rows[1].job.error.as_deref(), Some("boom"));
-        assert_eq!(rows[0].finished_at.as_deref(), Some("2026-12-03T10:00:00Z"));
+        assert_eq!(rows[0].finished_at, "2026-12-03T10:00:00Z");
         assert!(rows.iter().all(|r| !r.reencoding));
     }
 
