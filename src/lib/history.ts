@@ -100,6 +100,16 @@ export function gradeOf(row: HistoryRow) {
   return row.reencoding ? { ...state, tip: "Being encoded again", again: null } : state;
 }
 
+// A clip in the Library's list: a job not encoded yet reads Waiting or Encoding, else its Done state.
+export function clipState(row: HistoryRow) {
+  if (!row.output && (row.status === "pending" || row.status === "running")) {
+    return { words: row.status === "pending" ? "Waiting" : "Encoding", tone: "dim" as const };
+  }
+  const { words, tone } = gradeOf(row);
+
+  return { words, tone };
+}
+
 const ENCODERS: Record<string, { name: string; scale: string }> = {
   "svt-av1": { name: "SVT-AV1", scale: "CRF" },
   "nvenc-av1": { name: "NVENC AV1", scale: "CQ" },

@@ -4,6 +4,7 @@ import {
   bandText,
   canCompare,
   canPlay,
+  clipState,
   dayLabel,
   encodedText,
   filterHistory,
@@ -198,4 +199,14 @@ test("only a done clip with its file and an indexed original can be compared", (
   expect(canCompare(row(1, { original_size: null }))).toBe(false);
   expect(canCompare(row(1, { status: "failed" }))).toBe(false);
   expect(canCompare(row(1, { status: "pending", reencoding: true }))).toBe(false);
+});
+
+test("a clip not encoded yet reads Waiting or Encoding, dim; any other reads its Done state", () => {
+  const fresh = { output: null, grade: null };
+
+  expect(clipState(row(1, { ...fresh, status: "pending" }))).toEqual({ words: "Waiting", tone: "dim" });
+  expect(clipState(row(1, { ...fresh, status: "running" }))).toEqual({ words: "Encoding", tone: "dim" });
+  expect(clipState(row(1, { status: "pending", reencoding: true, grade: "low" })).words).toBe("Lower quality");
+  expect(clipState(row(1, { status: "failed", grade: null, output: null }))).toEqual({ words: "Failed", tone: "fail" });
+  expect(clipState(row(1, { deleted: true }))).toEqual({ words: "Deleted", tone: "faint" });
 });

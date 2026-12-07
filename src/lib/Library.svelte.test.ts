@@ -1,7 +1,7 @@
 import { clearMocks, mockConvertFileSrc, mockIPC } from "@tauri-apps/api/mocks";
-import { fireEvent, render, screen } from "@testing-library/svelte";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { Video } from "./api";
+import type { HistoryRow, Video } from "./api";
 import Library from "./Library.svelte";
 import { store } from "./videos.svelte";
 
@@ -34,12 +34,16 @@ type Handlers = {
   picked?: string | null;
   scan?: () => unknown;
   videos?: () => Video[];
+  clips?: HistoryRow[];
 };
 
-function app(onopen = vi.fn(), { saved = "Z:\\Shadowplays", picked = null, scan, videos = () => all }: Handlers = {}) {
-  const calls: string[] = [];
-  mockIPC((cmd) => {
-    calls.push(cmd);
+function app(
+  onopen = vi.fn(),
+  { saved = "Z:\\Shadowplays", picked = null, scan, videos = () => all, clips = [] }: Handlers = {},
+) {
+  const calls: unknown[] = [];
+  mockIPC((cmd, args) => {
+    calls.push(cmd === "play" || cmd === "show_in_folder" || cmd === "video_clips" ? [cmd, args] : cmd);
     switch (cmd) {
       case "library":
         return saved;
@@ -49,6 +53,8 @@ function app(onopen = vi.fn(), { saved = "Z:\\Shadowplays", picked = null, scan,
         return scan ? scan() : { sources: all.length, unreadable: 0 };
       case "videos":
         return videos();
+      case "video_clips":
+        return clips;
     }
   });
   render(Library, { onopen });
@@ -172,4 +178,125 @@ test("says why a scan failed", async () => {
     },
   });
   expect(await screen.findByText("Couldn't scan: no ffprobe")).toBeTruthy();
+});
+
+const clip = (id: number, extra: Partial<HistoryRow> = {}): HistoryRow => ({
+  id,
+  status: "done",
+  key: "Make Way/b.mp4",
+  title: `clip ${id}`,
+  game: "Make Way",
+  file_name: `clip ${id}.mp4`,
+  kept_s: 12,
+  output: `_Processed/Make Way/clip ${id}.mp4`,
+  error: null,
+  grade: "green",
+  can_reencode: false,
+  deleted: false,
+  finished_at: "2026-12-07T10:00:00Z",
+  original_size: 9e8,
+  binned: true,
+  size: 9e7,
+  encoder: "svt-av1",
+  setting: 46,
+  vmaf_mean: 90,
+  vmaf_p1: 80,
+  band: { lo: 89, hi: 92, p1_floor: 76 },
+  reencoding: false,
+  ...extra,
+});
+
+async function show(name: string) {
+  await fireEvent.click(await screen.findByRole("button", { name }));
+}
+
+async function saved(name = "2 clips") {
+  await show("Saved");
+
+  return screen.findByRole("button", { name });
+}
+
+test("the saved badge opens the video's clips without opening Review", async () => {
+  const onopen = vi.fn();
+  const calls = app(onopen, { clips: [clip(1, { title: "Photo finish" }), clip(2, { grade: "high" })] });
+
+  await fireEvent.click(await saved());
+
+  const list = await screen.findByRole("dialog", { name: "Clips from this video" });
+  expect(within(list).getByText("Photo finish")).toBeTruthy();
+  expect(within(list).getByText("Saved")).toBeTruthy();
+  expect(within(list).getByText("Larger than needed")).toBeTruthy();
+  expect(within(list).getAllByText("0:12")).toHaveLength(2);
+  expect(calls).toContainEqual(["video_clips", { key: "Make Way/b.mp4" }]);
+  expect(onopen).not.toHaveBeenCalled();
+});
+
+test("play and show in folder act on the clip's job", async () => {
+  const calls = app(vi.fn(), { clips: [clip(7)] });
+  await fireEvent.click(await saved());
+  const list = await screen.findByRole("dialog");
+
+  await fireEvent.click(within(list).getByRole("button", { name: "Play in your video player" }));
+  await fireEvent.click(within(list).getByRole("button", { name: "Show in folder" }));
+
+  expect(calls).toContainEqual(["play", { id: 7 }]);
+  expect(calls).toContainEqual(["show_in_folder", { id: 7 }]);
+});
+
+test("a clip not encoded yet reads Waiting with nothing to play or show", async () => {
+  app(vi.fn(), { clips: [clip(1, { status: "pending", output: null, grade: null, size: null })] });
+  await fireEvent.click(await saved());
+  const list = await screen.findByRole("dialog");
+
+  expect(within(list).getByText("Waiting")).toBeTruthy();
+  expect(within(list).queryByRole("button", { name: "Play in your video player" })).toBeNull();
+  expect(within(list).queryByRole("button", { name: "Show in folder" })).toBeNull();
+});
+
+test("a deleted clip reads Deleted with nothing to play or show", async () => {
+  app(vi.fn(), { clips: [clip(1, { deleted: true, size: null })] });
+  await fireEvent.click(await saved());
+  const list = await screen.findByRole("dialog");
+
+  expect(within(list).getByText("Deleted")).toBeTruthy();
+  expect(within(list).queryByRole("button", { name: "Play in your video player" })).toBeNull();
+  expect(within(list).queryByRole("button", { name: "Show in folder" })).toBeNull();
+});
+
+test("Esc or a click outside closes the list, and the badge again too", async () => {
+  app(vi.fn(), { clips: [clip(1)] });
+  const badge = await saved();
+
+  await fireEvent.click(badge);
+  await screen.findByRole("dialog");
+  await fireEvent.keyDown(document.body, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  await fireEvent.click(badge);
+  await screen.findByRole("dialog");
+  await fireEvent.pointerDown(document.body);
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  await fireEvent.click(badge);
+  await screen.findByRole("dialog");
+  await fireEvent.click(badge);
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+
+test("only one list is open at a time", async () => {
+  const two = [video("Make Way/b.mp4", "Make Way", "saved", 2), video("PEAK/e.mp4", "PEAK", "saved", 1)];
+  app(vi.fn(), { videos: () => two, clips: [clip(1)] });
+
+  await fireEvent.click(await saved());
+  await screen.findByRole("dialog");
+  await fireEvent.click(screen.getByRole("button", { name: "1 clip" }));
+
+  await waitFor(() => expect(screen.getAllByRole("dialog")).toHaveLength(1));
+});
+
+test("a video to review or discarded has no clips button", async () => {
+  app();
+  await show("All");
+
+  expect(await screen.findAllByRole("button", { name: /^\d clips?$/ })).toHaveLength(1);
 });

@@ -15,6 +15,8 @@
   let filter = $state<Filter>("review");
   let search = $state("");
   let games = $state<string[]>([]);
+  // The video whose clips are listed; one at a time.
+  let clipsOf = $state<string | null>(null);
 
   const groups = $derived(groupByGame(store.videos, { filter, search, games }));
 
@@ -119,7 +121,7 @@
         <h2>{group.name} <span>{group.videos.length}</span></h2>
         <div class="grid">
           {#each group.videos as video (video.key)}
-            <VideoCard {video} {onopen} />
+            <VideoCard {video} {onopen} open={clipsOf === video.key} ontoggle={(key) => (clipsOf = key)} />
           {/each}
         </div>
       {:else}

@@ -91,8 +91,12 @@ search, "All games" first, a video count per game; the button reads All games, t
 "2 games". Below, a grid of thumbnails grouped by game: the length, a green ✓ with the number of
 saved clips, or a bin icon (dimmed) for a discarded video.
 Binned videos (in `_Bin/<Game>/`) stay listed, with thumbnails, playable and clippable; nothing deletes from `_Bin`.
-A saved video's ✓ is a button: it lists the video's clips (play in the default video player, the
-length, the grade, show in folder); the card itself still opens Review.
+A saved video's ✓ is a button of its own beside the card, with the clip count (tooltip "Its clips"); the card itself
+still opens Review. It opens a popover under it, loaded on each open and not following the queue: a line per clip
+in clip order, every job but a cancelled one: play in the default video player (only with a file), the title, the
+length, the state in its colour (the grade as a Done row; **Waiting** or **Encoding**, dim, for a job not yet
+encoded; **Failed**; **Deleted**), show in folder (only with a file). Esc, a click outside or the ✓ again closes
+it; one is open at a time.
 
 - Starts on To review. Search matches the file name and the game; a game's count follows the status
   filter and search, not the games filter.
