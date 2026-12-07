@@ -77,12 +77,13 @@ async function opened(compared = true) {
   return view;
 }
 
-test("the clip opens alone, and the toggle brings in the original at the middle, asking once", async () => {
+test("the clip opens alone but asks at once, and the toggle brings in the original at the middle", async () => {
   const { videos, calls, toggle } = open();
 
   expect(videos().length).toBe(1);
   expect(toggle().getAttribute("aria-pressed")).toBe("false");
-  expect(calls).not.toContain("compare");
+  await vi.waitFor(() => expect(calls).toContain("compare"));
+  expect(videos().length).toBe(1);
 
   await fireEvent.click(toggle());
   const divider = await screen.findByRole("slider", { name: "Move the divider" });
@@ -111,9 +112,11 @@ test("opened toggled on, it asks at once and shows the original", async () => {
   expect(calls).toContain("compare");
 });
 
-test("a clip that can't be compared has no toggle", () => {
-  open(false, { original_size: null });
+test("a clip that can't be compared has no toggle and never asks", async () => {
+  const { calls } = open(false, { original_size: null });
+  await new Promise((done) => setTimeout(done));
 
+  expect(calls).not.toContain("compare");
   expect(screen.queryByRole("button", { name: "Compare with the original" })).toBeNull();
 });
 

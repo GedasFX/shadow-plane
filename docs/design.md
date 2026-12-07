@@ -97,7 +97,7 @@ in clip order, every job but a cancelled one: the title, the
 length, the state in its colour (the grade as a Done row; **Waiting** or **Encoding**, dim, for a job not yet
 encoded; **Failed**; **Deleted**), show in folder (only with a file). Clicking a clip's line opens History with
 that clip picked, its panel open and its row scrolled into view; History's search, filter and games reset first, so
-the clip is shown. The line has no play button. Esc, a click outside or the ✓ again closes
+the clip is shown. The line has no play button; a clip History doesn't list yet (a job never encoded) is plain text, not a button. Esc, a click outside or the ✓ again closes
 it; one is open at a time.
 
 - Starts on To review. Search matches the file name and the game; a game's count follows the status
@@ -141,7 +141,7 @@ against the whole original ("Original kept" while the original isn't binned); th
 as on a Done row; on hover, show in folder. A deleted clip stays listed, dim and struck through,
 reading Deleted, with nothing to play.
 
-- Clicking anywhere on a row but its thumbnail and show in folder picks it (the selection's green) and opens a side panel; clicking it again, or a
+- Clicking anywhere on a row but its thumbnail and show in folder picks it (a button under the row serves the keyboard) (the selection's green) and opens a side panel; clicking it again, or a
   filter hiding it, closes it.
   The panel: a larger thumbnail that plays (in the viewer), title, game and time, the grade and the saving, then
   Quality (VMAF and 1% low), Band (its range and floor), Encoded (encoder and setting), Size, From
@@ -164,7 +164,7 @@ reading Deleted, with nothing to play.
   History tab. Its keys (Space, the arrows, Esc) do nothing while a text field has focus. The top bar's toggle,
   "Compare with the original" (the two-halves icon, pressed while on), brings in the wipe, and shows only for a clip
   that can be compared: a done clip with its file and an original still in the index. The panel's compare button
-  opens the viewer with the toggle on. `compare` is asked on the first toggle on, not before.
+  opens the viewer with the toggle on. `compare` is asked when the viewer opens, for a clip that can be compared, so stepping uses the encode's fps; the toggle then shows the original at once. A clip that can't be compared steps on 60 fps.
 - The wipe is one picture with the clip left of a divider and the original right of it, at the same moment (clip
   frames mapped back through its pieces); dragging anywhere on the picture moves the divider. No side by side, no
   zoom. The clip is the master and plays its sound; the original, muted, follows the frame the clip has painted:

@@ -207,7 +207,7 @@ test("the panel's play opens the viewer on the clip alone, and show in folder ac
 
   await fireEvent.click(within(panel).getByRole("button", { name: "Show in folder" }));
 
-  expect(calls.map(([cmd]) => cmd)).toEqual(["history", "show_in_folder"]);
+  expect(calls.map(([cmd]) => cmd)).toEqual(["history", "compare", "show_in_folder"]);
 });
 
 test("a click on a row's title picks it, and on its show in folder button doesn't", async () => {

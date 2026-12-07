@@ -44,7 +44,7 @@
     };
     watch();
     comparing = compared;
-    if (comparing) ask();
+    if (canCompare(row)) ask();
 
     return () => {
       clip.cancelVideoFrameCallback(id);
@@ -63,11 +63,6 @@
         follow(true);
       })
       .catch((e) => (error = `Couldn't compare: ${e}`));
-  }
-
-  function toggleOriginal() {
-    comparing = !comparing;
-    if (comparing) ask();
   }
 
   // The frame on screen: `currentTime` only says what was asked for, `mediaTime` what is painted.
@@ -184,7 +179,7 @@
         aria-pressed={comparing}
         aria-label="Compare with the original"
         title="Compare with the original"
-        onclick={toggleOriginal}
+        onclick={() => (comparing = !comparing)}
       >
         <svg
           aria-hidden="true"
