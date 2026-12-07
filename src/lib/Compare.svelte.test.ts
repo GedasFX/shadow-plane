@@ -190,16 +190,17 @@ test("a frame painted while the seek is still settling moves the original", asyn
   expect(videos()[1].currentTime).toBeCloseTo(10.034, 3);
 });
 
-test("pausing puts the original on the frame where playback stopped", async () => {
+test("pausing puts the original on the last painted frame, not the clip's currentTime", async () => {
   const { videos } = await opened();
   const [clip, original] = videos();
   const paused = vi.spyOn(original, "pause");
 
   await fireEvent(clip, new Event("play"));
   await paint(clip, frameAt(10));
-  // Playback went on without a paint (the drift rule let the original lag) and stopped at frame 12
+  await paint(clip, frameAt(12));
+  // The drift rule let the original lag, and a paused clip's currentTime trails the frame on screen
   original.currentTime = 10.1;
-  clip.currentTime = frameAt(12);
+  clip.currentTime = frameAt(11);
   await fireEvent(clip, new Event("pause"));
 
   expect(paused).toHaveBeenCalled();

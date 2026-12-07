@@ -94,13 +94,13 @@
     if (exact || drifted(original.currentTime, want, found.fps)) original.currentTime = want;
   }
 
-  // A pause paints no new frame: the original goes to where playback stopped, not where it drifted to.
+  // A pause paints no new frame, and a paused clip's `currentTime` trails the frame on screen by a frame
+  // or two (measured in Edge): the original goes to the last painted frame, not where it drifted to.
   function settle() {
     playing = false;
     original?.pause();
     if (start === undefined || clip.seeking) return;
 
-    frame = Math.max(0, clipFrame(clip.currentTime, fps, start));
     aimed = frame;
     follow(true);
   }
