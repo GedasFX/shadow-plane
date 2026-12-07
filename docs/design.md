@@ -90,6 +90,8 @@ search, "All games" first, a video count per game; the button reads All games, t
 "2 games". Below, a grid of thumbnails grouped by game: the length, a green ✓ with the number of
 saved clips, or a bin icon (dimmed) for a discarded video.
 Binned videos (in `_Bin/<Game>/`) stay listed, with thumbnails, playable and clippable; nothing deletes from `_Bin`.
+A saved video's ✓ is a button: it lists the video's clips (play in the default video player, the
+length, the grade, show in folder); the card itself still opens Review.
 
 - Starts on To review. Search matches the file name and the game; a game's count follows the status
   filter and search, not the games filter.
@@ -126,9 +128,25 @@ Binned videos (in `_Bin/<Game>/`) stay listed, with thumbnails, playable and cli
 
 ## History
 
-Search, **All · Saved · Failed**, games; rows grouped by day: the thumbnail plays the clip in the
-default video player; title, game and time; sizes before → after; the saving (or "Original kept",
-or Failed in red); on hover, show in folder and `⋯`.
+Search, **All · Saved · Failed**, games; rows grouped by day, newest first: the thumbnail plays the
+clip in the default video player; title, game and time; the original's size → the clip's; the saving
+against the whole original ("Original kept" while the original isn't binned); the grade in its colour,
+as on a Done row; on hover, show in folder. A deleted clip stays listed, dim and struck through,
+reading Deleted, with nothing to play.
+
+- Clicking a row picks it (the selection's green) and opens a side panel; clicking it again closes it.
+  The panel: a larger thumbnail that plays, title, game and time, the grade and the saving, then
+  Quality (VMAF and 1% low), Band (its range and floor), Encoded (encoder and setting), Size, From
+  (the original's file name); at its foot show in folder, compare, encode again (as on a Done row:
+  only with a next setting, the same tooltips) and delete. Details added later go in the panel.
+- Delete asks first, as Discard does: "Delete this clip?", "Its file is deleted; its scores stay.",
+  Cancel and a red Delete. Refused while the clip's job waits or runs. The job stays, marked deleted,
+  with its measurement.
+- Compare opens over the screen: the clip against its original at the same moment, clip time mapped
+  back through its pieces in frames. Modes **Encoded · Original · Wipe · Side by side**: Wipe is one
+  picture with a divider (drag anywhere on it); Side by side shows the two at once, zoomed 1×, 2× or
+  4× together, panned by dragging, with an overview of the whole frame when zoomed. Below: back a
+  frame, play, forward a frame, the time, and the clip's bar with its pieces' joins. Esc closes.
 
 ## Which stage builds what
 
@@ -136,5 +154,5 @@ or Failed in red); on hover, show in folder and `⋯`.
 |---|---|
 | 3 Review | the Review screen with one or more pieces from one video, Discard and Save; the tabs, Library screen and `‹ ›` |
 | 4 Encode | the job chip, its popover, the progress line |
-| 6 History | the History screen and its actions |
+| 6 History | the History screen, its panel and actions, compare; a saved video's clips in the Library |
 | 8 Joins | transitions, inserting a saved clip, pieces from other videos (a migration: transitions per join) |
