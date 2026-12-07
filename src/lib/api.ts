@@ -57,6 +57,27 @@ export type JobPhase = "encode" | "check";
 
 // Events the page listens to: `queue-changed` has no payload (call `queue()`); `job-progress` comes at
 // most 4 a second while a job runs. `left_s` is null until there is a rate.
+export type Band = { lo: number; hi: number; p1_floor: number };
+
+// A History row: a job (`status` is also pending or running while it is encoded again) with what its
+// file and its original are now.
+export type HistoryRow = Job & {
+  // UTC, RFC 3339.
+  finished_at: string;
+  // Null once the original has left the index.
+  original_size: number | null;
+  binned: boolean;
+  // Read from the file; null when it isn't there.
+  size: number | null;
+  encoder: string | null;
+  setting: number | null;
+  vmaf_mean: number | null;
+  vmaf_p1: number | null;
+  band: Band;
+  // Waiting or running again: the row still describes the old file.
+  reencoding: boolean;
+};
+
 export type JobProgress = { id: number; phase: JobPhase; done_s: number; kept_s: number; left_s: number | null };
 export const QUEUE_CHANGED = "queue-changed";
 export const JOB_PROGRESS = "job-progress";
@@ -88,8 +109,14 @@ export const resume = () => invoke<void>("resume");
 export const cancelJob = (id: number) => invoke<void>("cancel_job", { id });
 // Opens a done job's file in the default video player.
 export const play = (id: number) => invoke<void>("play", { id });
+// Every finished clip, newest first; reload on `queue-changed`.
+export const history = () => invoke<HistoryRow[]>("history");
+// Explorer, with the job's file selected.
+export const showInFolder = (id: number) => invoke<void>("show_in_folder", { id });
 
 // The `media` protocol. The thumbnail is a 320 px JPEG made on first request, one ffmpeg at a time:
 // load grids lazily.
 export const videoUrl = (key: string) => convertFileSrc(`video/${key}`, "media");
 export const thumbUrl = (key: string) => convertFileSrc(`thumb/${key}`, "media");
+// A done job's file as a thumbnail; 404 when it has no file.
+export const clipThumbUrl = (id: number) => convertFileSrc(`clip-thumb/${id}`, "media");

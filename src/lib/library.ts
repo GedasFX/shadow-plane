@@ -11,7 +11,7 @@ export const filters: { id: Filter; name: string }[] = [
 
 export type View = { filter: Filter; search: string; games: string[] };
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+export const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 export const fileName = (key: string) => key.slice(key.lastIndexOf("/") + 1);
 
