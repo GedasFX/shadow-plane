@@ -3,6 +3,7 @@
 
 mod bin;
 mod clip_name;
+mod compare;
 mod db;
 mod encode_args;
 #[cfg(windows)]
@@ -165,6 +166,24 @@ async fn history(app: tauri::AppHandle) -> Result<Vec<history::Row>, String> {
     work.await.map_err(|e| e.to_string())?
 }
 
+// What the page needs to wipe a done clip against its original. Async: it reads the original's packets,
+// which a NAS may make slow.
+#[tauri::command]
+async fn compare(app: tauri::AppHandle, id: i64) -> Result<compare::Compare, String> {
+    let work = tauri::async_runtime::spawn_blocking(move || {
+        let db = app.state::<Db>();
+        let root =
+            settings::get(&db.0.lock().unwrap(), settings::LIBRARY).map_err(|e| e.to_string())?;
+        let root = root.ok_or("No library folder chosen yet")?;
+        let first = |file: &Path, t| ffmpeg::first_frame_at(file, t).ok().flatten();
+
+        let conn = db.0.lock().unwrap();
+        compare::compare(&conn, Path::new(&root), id, first).map_err(|e| e.to_string())
+    });
+
+    work.await.map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 fn pause(worker: State<Worker>) -> Result<(), String> {
     worker.pause()
@@ -309,6 +328,7 @@ fn main() {
             reencode,
             delete_clip,
             history,
+            compare,
             pause,
             resume,
             cancel_job,

@@ -143,6 +143,38 @@ pub fn frame(video: &Path, jpeg: &Path) -> io::Result<()> {
     Ok(())
 }
 
+// The presentation time of the first video packet at or after `t`: the frame an encode's `-ss t` keeps,
+// which is up to a frame later than `t`. Packets, not frames: demuxing is enough, a decode would read
+// minutes of a long source.
+pub fn first_frame_at(file: &Path, t: f64) -> io::Result<Option<f64>> {
+    // ffprobe opens the interval at the keyframe before `from`, so the window must still reach `t`:
+    // captures keep a GOP of about half a second, and a second more is slack.
+    let from = (t - 1.5).max(0.0);
+    let mut ffprobe = Command::new("ffprobe");
+    ffprobe
+        .args(["-v", "error", "-select_streams", "v:0"])
+        .args(["-read_intervals", &format!("{from:.3}%+3")])
+        .args(["-show_entries", "packet=pts_time", "-of", "csv=p=0"])
+        .arg(file);
+
+    let output = run(ffprobe)?;
+    if !output.status.success() {
+        let error = String::from_utf8_lossy(&output.stderr);
+        return Err(io::Error::other(error.into_owned()));
+    }
+
+    Ok(parse_first_at(&String::from_utf8_lossy(&output.stdout), t))
+}
+
+// The earliest packet time at or after `t` in ffprobe's lines, one time each; packets come in decode
+// order, so not sorted.
+fn parse_first_at(text: &str, t: f64) -> Option<f64> {
+    text.lines()
+        .filter_map(|line| line.trim().parse::<f64>().ok())
+        .filter(|time| *time >= t - 1e-6)
+        .min_by(f64::total_cmp)
+}
+
 // The installed FFmpeg's version, from the first line of `ffmpeg -version`.
 pub fn version() -> io::Result<Version> {
     let mut ffmpeg = Command::new("ffmpeg");
@@ -337,6 +369,23 @@ mod tests {
         assert_eq!(parse_frames(counted), Some(120));
         assert_eq!(parse_frames(br#"{ "streams": [{}] }"#), None);
         assert_eq!(parse_frames(br#"{ "streams": [] }"#), None);
+    }
+
+    #[test]
+    fn the_first_packet_at_or_after_the_time_is_the_frame_an_encode_keeps() {
+        // Decode order: 1.050 comes before 1.0167; the time asked for is 1.0.
+        let packets = "0.9833\n1.050\n1.0167\n1.0333\n";
+
+        assert_eq!(parse_first_at(packets, 1.0), Some(1.0167));
+        assert_eq!(parse_first_at(packets, 1.0167), Some(1.0167));
+        assert_eq!(parse_first_at(packets, 0.9), Some(0.9833));
+    }
+
+    #[test]
+    fn no_packet_at_or_after_the_time_gives_none() {
+        assert_eq!(parse_first_at("0.5\n0.9\n", 1.0), None);
+        assert_eq!(parse_first_at("", 1.0), None);
+        assert_eq!(parse_first_at("N/A\n\n", 0.0), None);
     }
 
     #[test]
