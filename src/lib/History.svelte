@@ -1,0 +1,618 @@
+<script lang="ts">
+  import { listen } from "@tauri-apps/api/event";
+  import { onMount } from "svelte";
+  import { clipThumbUrl, type HistoryRow, history, play, QUEUE_CHANGED, reencode, showInFolder } from "./api";
+  import GamesFilter from "./GamesFilter.svelte";
+  import {
+    bandText,
+    canPlay,
+    encodedText,
+    filterHistory,
+    gradeOf,
+    groupByDay,
+    type HistoryFilter,
+    historyFilters,
+    historyGameCounts,
+    saving,
+    scoresText,
+    sizesText,
+    clockTime,
+    whenText,
+  } from "./history";
+  import { AGAIN, encodingAgain } from "./jobs";
+  import { fileName, formatLength } from "./library";
+
+  let rows = $state<HistoryRow[]>([]);
+  let error = $state("");
+  let filter = $state<HistoryFilter>("all");
+  let search = $state("");
+  let games = $state<string[]>([]);
+  let pickedId = $state<number | null>(null);
+
+  const shown = $derived(filterHistory(rows, { filter, search, games }));
+  const groups = $derived(groupByDay(shown, new Date()));
+  const picked = $derived(shown.find((r) => r.id === pickedId));
+  const name = (r: HistoryRow) => r.title || r.file_name;
+
+  async function load() {
+    try {
+      rows = await history();
+      error = "";
+    } catch (e) {
+      error = `Couldn't load history: ${e}`;
+    }
+  }
+
+  async function run(action: () => Promise<void>) {
+    error = "";
+    try {
+      await action();
+    } catch (e) {
+      error = String(e);
+    }
+  }
+
+  onMount(() => {
+    const following = listen(QUEUE_CHANGED, load);
+    following.catch(console.error);
+    load();
+
+    return () => {
+      following.then((stop) => stop()).catch(() => {});
+    };
+  });
+</script>
+
+{#snippet shot(r: HistoryRow, large: boolean)}
+  <button
+    class="shot"
+    class:large
+    aria-label={canPlay(r) ? "Play in your video player" : "No file to play"}
+    title={canPlay(r) ? "Play in your video player" : "No file to play"}
+    disabled={!canPlay(r)}
+    onclick={() => run(() => play(r.id))}
+  >
+    {#if canPlay(r)}
+      <img src={clipThumbUrl(r.id)} alt="" loading="lazy" />
+      <span class="play">
+        <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="currentColor"
+          ><path d="M7 4.5v15l12-7.5z" /></svg
+        >
+      </span>
+    {/if}
+    <span class="length">{formatLength(r.kept_s)}</span>
+  </button>
+{/snippet}
+
+{#snippet again(r: HistoryRow, size: number)}
+  {#if r.reencoding}
+    <svg
+      role="img"
+      aria-label="Encoding again"
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="var(--dim)"
+      stroke-width="2.2"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      style="flex: none"><title>{encodingAgain(r)}</title><path d={AGAIN[0]} /><path d={AGAIN[1]} /></svg
+    >
+  {/if}
+{/snippet}
+
+{#snippet folder(r: HistoryRow, size: string)}
+  <button
+    class="act {size}"
+    aria-label="Show in folder"
+    title="Show in folder"
+    onclick={() => run(() => showInFolder(r.id))}
+  >
+    <svg
+      aria-hidden="true"
+      width="15"
+      height="15"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="2"
+      stroke-linejoin="round"><path d="M3 6h6l2 2h10v11H3z" /></svg
+    >
+  </button>
+{/snippet}
+
+<div class="history">
+  <main>
+    <div class="body">
+      <div class="toolbar">
+        <label class="search">
+          <svg
+            aria-hidden="true"
+            width="15"
+            height="15"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="var(--dim)"
+            stroke-width="2"
+            stroke-linecap="round"><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg
+          >
+          <input aria-label="Find a clip" placeholder="Find a clip" bind:value={search} />
+        </label>
+        <div class="filters" role="group" aria-label="Show">
+          {#each historyFilters as f (f.id)}
+            <button aria-pressed={filter === f.id} onclick={() => (filter = f.id)}>{f.name}</button>
+          {/each}
+        </div>
+        <GamesFilter games={historyGameCounts(rows, filter, search)} bind:selected={games} />
+      </div>
+      {#if error}
+        <p class="note error" role="alert">{error}</p>
+      {/if}
+      {#each groups as group (group.day)}
+        <h2>{group.day}</h2>
+        <ul>
+          {#each group.rows as r (r.id)}
+            {@const grade = gradeOf(r)}
+            {@const gain = saving(r)}
+            <li class="row" class:picked={r.id === pickedId}>
+              <button
+                class="pick"
+                aria-label="Details: {name(r)}"
+                aria-pressed={r.id === pickedId}
+                onclick={() => (pickedId = r.id === pickedId ? null : r.id)}
+              ></button>
+              {@render shot(r, false)}
+              <span class="what">
+                <span class="title">{@render again(r, 13)}<span class="name">{name(r)}</span></span>
+                <span class="sub">{r.game} · {clockTime(r.finished_at)}</span>
+              </span>
+              <span class="mono" class:lost={sizesText(r) === "File not found"}>{sizesText(r)}</span>
+              <span class="mono" class:green={gain?.tone === "green"}>{gain?.text ?? ""}</span>
+              <span class="grade {grade.tone}" title={grade.tip}>{grade.words}</span>
+              <span class="acts">
+                {#if r.size !== null}
+                  {@render folder(r, "small")}
+                {/if}
+              </span>
+            </li>
+          {/each}
+        </ul>
+      {:else}
+        {#if !error}
+          <p class="note">Nothing here</p>
+        {/if}
+      {/each}
+    </div>
+  </main>
+  {#if picked}
+    {@const grade = gradeOf(picked)}
+    {@const gain = saving(picked)}
+    {@const scores = scoresText(picked)}
+    {@const encoded = encodedText(picked)}
+    {@const sizes = sizesText(picked)}
+    <aside aria-label={name(picked)}>
+      {@render shot(picked, true)}
+      <span class="head">
+        <span class="title big">{@render again(picked, 15)}<span class="name">{name(picked)}</span></span>
+        <span class="sub">{picked.game} · {whenText(picked.finished_at, new Date())}</span>
+      </span>
+      <span class="verdict">
+        <span class="grade {grade.tone}" title={grade.tip}>{grade.words}</span>
+        {#if gain}
+          <span class="mono" class:green={gain.tone === "green"}>{gain.text}</span>
+        {/if}
+      </span>
+      {#if picked.status === "failed" && picked.error}
+        <p class="note error">{picked.error}</p>
+      {/if}
+      <dl>
+        {#if scores && picked.status !== "failed"}
+          <dt>Quality</dt>
+          <dd class="mono">{scores}</dd>
+          <dt>Band</dt>
+          <dd class="mono">{bandText(picked.band)}</dd>
+        {/if}
+        {#if encoded}
+          <dt>Encoded</dt>
+          <dd>{encoded}</dd>
+        {/if}
+        {#if sizes}
+          <dt>Size</dt>
+          <dd class="mono">{sizes}</dd>
+        {/if}
+        <dt>From</dt>
+        <dd class="from">{fileName(picked.key)}</dd>
+      </dl>
+      <span class="foot">
+        {#if picked.size !== null}
+          {@render folder(picked, "large")}
+        {/if}
+        {#if grade.again}
+          {@const id = picked.id}
+          <button
+            class="act large redo"
+            aria-label={grade.again}
+            title={grade.again}
+            onclick={() => run(() => reencode(id))}
+          >
+            <svg
+              aria-hidden="true"
+              width="17"
+              height="17"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.2"
+              stroke-linecap="round"
+              stroke-linejoin="round"><path d={AGAIN[0]} /><path d={AGAIN[1]} /></svg
+            >
+          </button>
+        {/if}
+      </span>
+    </aside>
+  {/if}
+</div>
+
+<style>
+  .history {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+  }
+
+  main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    justify-content: center;
+    padding: 20px 24px 40px;
+    overflow: auto;
+  }
+
+  .body {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    width: 100%;
+    max-width: 1040px;
+  }
+
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 10px;
+  }
+
+  .search {
+    flex: 1;
+    min-width: 220px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 12px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--panel);
+  }
+
+  .search input {
+    flex: 1;
+    min-width: 0;
+    font-size: 14px;
+  }
+
+  .filters {
+    display: flex;
+    padding: 3px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--panel);
+  }
+
+  .filters button {
+    padding: 6px 12px;
+    border-radius: 6px;
+    color: var(--dim);
+    font-size: 13px;
+  }
+
+  .filters button[aria-pressed="true"] {
+    background: var(--raised-2);
+    color: var(--text);
+    font-weight: 600;
+  }
+
+  h2 {
+    margin: 0;
+    padding: 14px 4px 6px;
+    color: var(--dim);
+    font-size: 11px;
+    font-weight: 400;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+
+  ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .row {
+    position: relative;
+    display: grid;
+    grid-template-columns: 112px minmax(0, 1fr) 130px 100px 140px 72px;
+    gap: 16px;
+    align-items: center;
+    padding: 8px 10px;
+    border-radius: 8px;
+  }
+
+  .row:hover {
+    background: var(--raised);
+  }
+
+  .row.picked {
+    background: var(--green-dark);
+    box-shadow: inset 3px 0 0 var(--green);
+  }
+
+  .pick {
+    position: absolute;
+    inset: 0;
+    border-radius: 8px;
+  }
+
+  .pick:hover {
+    filter: none;
+  }
+
+  .row > :not(.pick) {
+    position: relative;
+  }
+
+  .shot {
+    position: relative;
+    display: block;
+    width: 112px;
+    height: 63px;
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    background: var(--panel);
+  }
+
+  .shot.large {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 16 / 9;
+    border-radius: 8px;
+  }
+
+  .shot:disabled {
+    cursor: default;
+    filter: none;
+  }
+
+  .shot img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .play {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    background: rgba(0, 0, 0, 0.6);
+    color: #fff;
+    transform: translate(-50%, -50%);
+  }
+
+  .large .play {
+    width: 44px;
+    height: 44px;
+  }
+
+  .length {
+    position: absolute;
+    right: 4px;
+    bottom: 4px;
+    padding: 1px 4px;
+    border-radius: 3px;
+    background: rgba(0, 0, 0, 0.65);
+    font-family: var(--mono);
+    font-size: 10px;
+  }
+
+  .large .length {
+    right: 6px;
+    bottom: 6px;
+    font-size: 11px;
+  }
+
+  .what,
+  .head {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .title {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    font-size: 14px;
+  }
+
+  .title.big {
+    font-size: 17px;
+    font-weight: 600;
+  }
+
+  .name {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .sub {
+    overflow: hidden;
+    color: var(--dim);
+    font-size: 12px;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .mono {
+    color: var(--dim);
+    font-family: var(--mono);
+    font-size: 12px;
+    white-space: nowrap;
+  }
+
+  .mono.green {
+    color: var(--green-light);
+    font-weight: 600;
+  }
+
+  .mono.lost {
+    color: var(--amber);
+  }
+
+  .grade {
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .grade.ok {
+    color: var(--green-light);
+  }
+
+  .grade.amber {
+    color: var(--amber);
+  }
+
+  .grade.blue {
+    color: var(--blue);
+  }
+
+  .grade.fail {
+    color: var(--red-text);
+  }
+
+  .grade.dim {
+    color: var(--dim);
+  }
+
+  .acts {
+    display: flex;
+    justify-content: flex-end;
+    opacity: 0;
+  }
+
+  .row:hover .acts,
+  .row.picked .acts,
+  .acts:focus-within {
+    opacity: 1;
+  }
+
+  .act {
+    display: grid;
+    place-items: center;
+    border-radius: 6px;
+    background: var(--raised-2);
+  }
+
+  .act.small {
+    width: 32px;
+    height: 32px;
+  }
+
+  .act.large {
+    width: 38px;
+    height: 38px;
+    border-radius: 7px;
+  }
+
+  .redo {
+    color: var(--amber);
+  }
+
+  aside {
+    flex: none;
+    box-sizing: border-box;
+    width: 380px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding: 16px;
+    overflow: auto;
+    border-left: 1px solid var(--line);
+    background: var(--panel);
+  }
+
+  .verdict {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+  }
+
+  .verdict .grade {
+    font-size: 13px;
+  }
+
+  dl {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 8px 16px;
+    margin: 0;
+    font-size: 13px;
+  }
+
+  dt {
+    color: var(--dim);
+  }
+
+  dd {
+    margin: 0;
+  }
+
+  dd.mono {
+    color: var(--text);
+  }
+
+  .from {
+    overflow-wrap: anywhere;
+  }
+
+  .foot {
+    display: flex;
+    gap: 6px;
+    margin-top: auto;
+    padding-top: 12px;
+    border-top: 1px solid var(--line);
+  }
+
+  .note {
+    margin: 0;
+    color: var(--dim);
+  }
+
+  .error {
+    color: var(--red-text);
+  }
+</style>

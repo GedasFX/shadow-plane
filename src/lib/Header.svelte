@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  export type Screen = "library" | "review";
+  export type Screen = "library" | "review" | "history";
 </script>
 
 <script lang="ts">
@@ -26,6 +26,7 @@
   const tabs: { id: Screen; name: string }[] = [
     { id: "library", name: "Library" },
     { id: "review", name: "Review" },
+    { id: "history", name: "History" },
   ];
 </script>
 
@@ -93,7 +94,7 @@
     <span class="grow"></span>
     <span class="queue">{nav.index ? `${nav.index} of ${nav.total}` : nav.total} to review</span>
   {/if}
-  <JobChip />
+  <JobChip onhistory={() => onscreen("history")} />
   {#if pct !== null}
     <div class="line" aria-hidden="true" style="width: {pct}%"></div>
   {/if}

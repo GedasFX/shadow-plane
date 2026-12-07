@@ -44,7 +44,7 @@ const chip = () => screen.getByRole("button", { name: /^Jobs:/ });
 test("the chip tells the running job in words", () => {
   app({ running: job(1, "running"), pending: [job(2), job(3)], done: [job(9, "failed")] });
   store.progress = { id: 1, phase: "encode", done_s: 31.5, kept_s: 75, left_s: 72 };
-  render(JobChip);
+  render(JobChip, { onhistory() {} });
 
   expect(chip().getAttribute("aria-label")).toBe("Jobs: encoding, 42%, 1:12 left, 2 waiting, 1 failed");
   expect(chip().title).toBe("Encoding · 1:12 left");
@@ -53,7 +53,7 @@ test("the chip tells the running job in words", () => {
 
 test("with no jobs the chip is a label, with no ring or numbers", () => {
   app({});
-  const { container } = render(JobChip);
+  const { container } = render(JobChip, { onhistory() {} });
 
   expect(chip().title).toBe("No jobs");
   expect(chip().textContent?.trim()).toBe("No jobs");
@@ -63,7 +63,7 @@ test("with no jobs the chip is a label, with no ring or numbers", () => {
 
 test("when all is saved the label says so and a failure count still shows", () => {
   app({ done: [job(8, "done"), job(9, "failed")] });
-  const { container } = render(JobChip);
+  const { container } = render(JobChip, { onhistory() {} });
 
   expect(chip().getAttribute("aria-label")).toBe("Jobs: all saved, 1 failed");
   expect(chip().textContent).toContain("All saved");
@@ -73,7 +73,7 @@ test("when all is saved the label says so and a failure count still shows", () =
 
 test("a running job brings the ring and the numbers", () => {
   app({ running: job(1, "running") });
-  const { container } = render(JobChip);
+  const { container } = render(JobChip, { onhistory() {} });
 
   expect(container.querySelector(".ring")).not.toBeNull();
   expect(container.querySelector(".num")).not.toBeNull();
@@ -81,14 +81,14 @@ test("a running job brings the ring and the numbers", () => {
 
 test("paused with a job keeps the ring", () => {
   app({ paused: true, pending: [job(2)] });
-  const { container } = render(JobChip);
+  const { container } = render(JobChip, { onhistory() {} });
 
   expect(container.querySelector(".ring")).not.toBeNull();
 });
 
 test("opening the popover clears the failure count", async () => {
   app({ done: [job(9, "failed", { error: "disk full" }), job(8, "done", { output: "_Processed/PEAK/x.mp4" })] });
-  render(JobChip);
+  render(JobChip, { onhistory() {} });
   expect(chip().getAttribute("aria-label")).toContain("1 failed");
 
   await fireEvent.click(chip());
@@ -99,7 +99,7 @@ test("opening the popover clears the failure count", async () => {
 
 test("the popover closes on Escape and on a click outside", async () => {
   app({ pending: [job(2)] });
-  render(JobChip);
+  render(JobChip, { onhistory() {} });
 
   await fireEvent.click(chip());
   expect(screen.getByRole("dialog")).toBeTruthy();
@@ -114,7 +114,7 @@ test("the popover closes on Escape and on a click outside", async () => {
 test("Now shows the running job, with pause and cancel", async () => {
   const calls = app({ running: job(1, "running", { title: "" }) });
   store.progress = { id: 1, phase: "check", done_s: 10, kept_s: 75, left_s: 5 };
-  render(JobChip);
+  render(JobChip, { onhistory() {} });
   await fireEvent.click(chip());
 
   expect(screen.getByText("clip 1.mp4")).toBeTruthy();
@@ -128,7 +128,7 @@ test("Now shows the running job, with pause and cancel", async () => {
 
 test("paused, the popover offers Resume, even with nothing running", async () => {
   const calls = app({ paused: true, pending: [job(2)] });
-  render(JobChip);
+  render(JobChip, { onhistory() {} });
   await fireEvent.click(chip());
 
   expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
@@ -139,14 +139,14 @@ test("paused, the popover offers Resume, even with nothing running", async () =>
 
 test("paused for FFmpeg, the reason shows under Paused; without one, no line", async () => {
   app({ paused: true, reason: "FFmpeg 9 or newer is needed; this is 8.1.2", pending: [job(2)] });
-  render(JobChip);
+  render(JobChip, { onhistory() {} });
   await fireEvent.click(chip());
 
   expect(screen.getByText("FFmpeg 9 or newer is needed; this is 8.1.2")).toBeTruthy();
   cleanup();
 
   app({ paused: true, pending: [job(2)] });
-  render(JobChip);
+  render(JobChip, { onhistory() {} });
   await fireEvent.click(chip());
 
   expect(screen.queryByText(/FFmpeg/)).toBeNull();
@@ -154,7 +154,7 @@ test("paused for FFmpeg, the reason shows under Paused; without one, no line", a
 
 test("no Now with nothing running", async () => {
   app({ pending: [job(2)] });
-  render(JobChip);
+  render(JobChip, { onhistory() {} });
   await fireEvent.click(chip());
 
   expect(screen.queryByRole("button", { name: "Pause" })).toBeNull();
@@ -162,7 +162,7 @@ test("no Now with nothing running", async () => {
 
 test("Up next removes a row", async () => {
   const calls = app({ pending: [job(2), job(3), job(4)] });
-  render(JobChip);
+  render(JobChip, { onhistory() {} });
   await fireEvent.click(chip());
 
   expect(screen.getAllByText("1:15")).toHaveLength(3);
@@ -176,7 +176,7 @@ test("Done lists each job with play and its state", async () => {
   const calls = app({
     done: [job(9, "failed", { error: "disk full" }), job(8, "done", { output: "_Processed/PEAK/x.mp4" })],
   });
-  render(JobChip);
+  render(JobChip, { onhistory() {} });
   await fireEvent.click(chip());
 
   expect(screen.getByText("Failed").title).toBe("disk full");
@@ -201,7 +201,7 @@ test("each Done state shows its words, colour and tooltip", async () => {
       job(5, "done", { output }),
     ],
   });
-  render(JobChip);
+  render(JobChip, { onhistory() {} });
   await fireEvent.click(chip());
 
   const classes = (el: HTMLElement) => [...el.classList].filter((c) => !c.startsWith("svelte-"));
@@ -222,7 +222,7 @@ test("a clip off its band with no next setting has its words and no icon", async
   app({
     done: [job(1, "done", { output: "x.mp4", grade: "low" }), job(2, "done", { output: "y.mp4", grade: "high" })],
   });
-  render(JobChip);
+  render(JobChip, { onhistory() {} });
   await fireEvent.click(chip());
 
   expect(state("Lower quality").title).toBe("Already at the best setting");
@@ -239,7 +239,7 @@ test("the re-encode icon is only on a clip that can go again, and a click queues
       job(3, "done", { output, grade: "high", can_reencode: true }),
     ],
   });
-  render(JobChip);
+  render(JobChip, { onhistory() {} });
   await fireEvent.click(chip());
 
   const icons = screen.getAllByRole("button", { name: /^Encode again/ }) as HTMLButtonElement[];
@@ -257,7 +257,7 @@ test("Up next shows a re-encode with an arrow, which way it goes in its tooltip"
       job(3),
     ],
   });
-  render(JobChip);
+  render(JobChip, { onhistory() {} });
   await fireEvent.click(chip());
 
   const arrows = screen.getAllByRole("img", { name: "Encoding again" });
@@ -278,7 +278,7 @@ test("a command that fails shows its error", async () => {
   mockIPC(() => {
     throw "job.output.missing";
   });
-  render(JobChip);
+  render(JobChip, { onhistory() {} });
   await fireEvent.click(chip());
   await fireEvent.click(screen.getByRole("button", { name: "Play" }));
 
@@ -292,7 +292,7 @@ const boxes = (el: HTMLElement) =>
 
 test("idle renders the icon and label only", () => {
   app({});
-  const { container } = render(JobChip);
+  const { container } = render(JobChip, { onhistory() {} });
 
   expect(boxes(container)).toEqual([]);
   expect(container.querySelector(".label")).not.toBeNull();
@@ -300,7 +300,7 @@ test("idle renders the icon and label only", () => {
 
 test("processing renders the ring and both boxes, and a waiting job adds +N", () => {
   app({ running: job(1, "running"), pending: [job(2)] });
-  const { container } = render(JobChip);
+  const { container } = render(JobChip, { onhistory() {} });
 
   expect(boxes(container)).toEqual(["ring", "num", "num dim", "badge wait"]);
   expect(container.querySelector(".label")).toBeNull();
@@ -308,7 +308,7 @@ test("processing renders the ring and both boxes, and a waiting job adds +N", ()
 
 test("a failure count adds its badge in either state", () => {
   app({ done: [job(9, "failed")] });
-  const { container } = render(JobChip);
+  const { container } = render(JobChip, { onhistory() {} });
 
   expect(boxes(container)).toEqual(["badge fail"]);
 });
@@ -318,12 +318,12 @@ test("encode, check and paused render the same boxes", () => {
   for (const phase of ["encode", "check"] as const) {
     app({ running: job(1, "running") });
     store.progress = { id: 1, phase, done_s: 10, kept_s: 75, left_s: 5 };
-    const { container } = render(JobChip);
+    const { container } = render(JobChip, { onhistory() {} });
     sets.push(boxes(container));
     cleanup();
   }
   app({ paused: true, pending: [job(2)] });
-  const { container } = render(JobChip);
+  const { container } = render(JobChip, { onhistory() {} });
   sets.push(boxes(container).filter((b) => b !== "badge wait"));
 
   expect(sets[1]).toEqual(sets[0]);

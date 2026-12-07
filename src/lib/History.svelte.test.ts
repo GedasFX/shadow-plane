@@ -1,0 +1,260 @@
+import { emit } from "@tauri-apps/api/event";
+import { clearMocks, mockConvertFileSrc, mockIPC } from "@tauri-apps/api/mocks";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/svelte";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { HistoryRow } from "./api";
+import History from "./History.svelte";
+
+beforeEach(() => mockConvertFileSrc("windows"));
+afterEach(async () => {
+  cleanup();
+  await new Promise((done) => setTimeout(done));
+  clearMocks();
+});
+
+const today = (hour: number, minute = 0) => {
+  const at = new Date();
+  at.setHours(hour, minute, 0, 0);
+
+  return at.toISOString();
+};
+
+const row = (id: number, extra: Partial<HistoryRow> = {}): HistoryRow => ({
+  id,
+  status: "done",
+  key: "Make Way/Make Way 2026.12.07 - 20.41.55.DVR.mp4",
+  title: `clip ${id}`,
+  game: "Make Way",
+  file_name: `clip ${id}.mp4`,
+  kept_s: 25,
+  output: `_Processed/Make Way/clip ${id}.mp4`,
+  error: null,
+  grade: "green",
+  can_reencode: false,
+  finished_at: today(1, 5),
+  original_size: 1.1e9,
+  binned: true,
+  size: 96e6,
+  encoder: "svt-av1",
+  setting: 46,
+  vmaf_mean: 90.4,
+  vmaf_p1: 80.2,
+  band: { lo: 89, hi: 92, p1_floor: 76 },
+  reencoding: false,
+  ...extra,
+});
+
+const yesterday = () => {
+  const at = new Date();
+  at.setDate(at.getDate() - 1);
+  at.setHours(12, 0, 0, 0);
+
+  return at.toISOString();
+};
+
+const rows = [
+  row(1, { title: "Photo finish" }),
+  row(2, {
+    title: "Its Charizard",
+    game: "Monster Hunter",
+    status: "failed",
+    grade: null,
+    error: "The output didn't decode",
+    size: null,
+  }),
+  row(3, {
+    title: "I Dodged the roll",
+    game: "Monster Hunter",
+    grade: "low",
+    can_reencode: true,
+    binned: false,
+    finished_at: yesterday(),
+  }),
+  row(4, { title: "Lost one", size: null, finished_at: yesterday() }),
+];
+
+function app(list: () => HistoryRow[] = () => rows) {
+  const calls: [string, unknown][] = [];
+  mockIPC(
+    (cmd, args) => {
+      calls.push([cmd, args]);
+      if (cmd === "history") return list();
+    },
+    { shouldMockEvents: true },
+  );
+
+  return calls;
+}
+
+const titles = () => screen.getAllByRole("button", { name: /^Details: / }).map((b) => b.getAttribute("aria-label"));
+const pick = async (title: string) => fireEvent.click(await screen.findByRole("button", { name: `Details: ${title}` }));
+
+test("rows list by day, newest first, with day heads", async () => {
+  app();
+  render(History);
+
+  await screen.findByRole("button", { name: "Details: Photo finish" });
+
+  expect(titles()).toEqual([
+    "Details: Photo finish",
+    "Details: Its Charizard",
+    "Details: I Dodged the roll",
+    "Details: Lost one",
+  ]);
+  expect(screen.getByText("Today")).toBeTruthy();
+  expect(screen.getByText("Yesterday")).toBeTruthy();
+});
+
+test("a row tells the sizes, the saving and the grade, and a lost file says so", async () => {
+  app();
+  render(History);
+  const first = (await screen.findByRole("button", { name: "Details: Photo finish" })).closest("li") as HTMLElement;
+  const kept = screen.getByRole("button", { name: "Details: I Dodged the roll" }).closest("li") as HTMLElement;
+  const lost = screen.getByRole("button", { name: "Details: Lost one" }).closest("li") as HTMLElement;
+
+  expect(within(first).getByText("1.1 GB → 96 MB")).toBeTruthy();
+  expect(within(first).getByText("−91%")).toBeTruthy();
+  expect(within(first).getByText("Saved")).toBeTruthy();
+  expect(within(kept).getByText("Original kept")).toBeTruthy();
+  expect(within(kept).getByText("Lower quality")).toBeTruthy();
+  expect(within(lost).getByText("File not found")).toBeTruthy();
+});
+
+test("a filter and the search narrow the rows", async () => {
+  app();
+  render(History);
+  await screen.findByRole("button", { name: "Details: Photo finish" });
+
+  await fireEvent.click(screen.getByRole("button", { name: "Failed" }));
+  expect(titles()).toEqual(["Details: Its Charizard"]);
+
+  await fireEvent.click(screen.getByRole("button", { name: "All" }));
+  await fireEvent.input(screen.getByLabelText("Find a clip"), { target: { value: "dodged" } });
+  expect(titles()).toEqual(["Details: I Dodged the roll"]);
+});
+
+test("the games filter narrows to a game", async () => {
+  app();
+  render(History);
+  await screen.findByRole("button", { name: "Details: Photo finish" });
+
+  await fireEvent.click(screen.getByRole("button", { name: /All games/ }));
+  await fireEvent.click(screen.getByRole("option", { name: /Monster Hunter/ }));
+
+  expect(titles()).toEqual(["Details: Its Charizard", "Details: I Dodged the roll"]);
+});
+
+test("picking a row opens its panel, and picking it again closes it", async () => {
+  app();
+  render(History);
+
+  await pick("Photo finish");
+  const panel = screen.getByRole("complementary", { name: "Photo finish" });
+
+  expect(within(panel).getByText("VMAF 90.4 · 1% 80.2")).toBeTruthy();
+  expect(within(panel).getByText("89–92 · floor 76")).toBeTruthy();
+  expect(within(panel).getByText("SVT-AV1 · CRF 46")).toBeTruthy();
+  expect(within(panel).getByText("1.1 GB → 96 MB")).toBeTruthy();
+  expect(within(panel).getByText("Make Way 2026.12.07 - 20.41.55.DVR.mp4")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Details: Photo finish" }).getAttribute("aria-pressed")).toBe("true");
+
+  await pick("Photo finish");
+  expect(screen.queryByRole("complementary")).toBeNull();
+});
+
+test("a failed clip's panel shows its error in red and has nothing to play", async () => {
+  app();
+  render(History);
+
+  await pick("Its Charizard");
+  const panel = screen.getByRole("complementary", { name: "Its Charizard" });
+
+  expect(within(panel).getByText("The output didn't decode")).toBeTruthy();
+  expect(within(panel).queryByText(/VMAF/)).toBeNull();
+  expect((within(panel).getByRole("button", { name: /^Play|No file/ }) as HTMLButtonElement).disabled).toBe(true);
+  expect(within(panel).queryByRole("button", { name: "Show in folder" })).toBeNull();
+});
+
+test("a clip whose file is gone has nothing to play or show", async () => {
+  app();
+  render(History);
+
+  await pick("Lost one");
+  const panel = screen.getByRole("complementary", { name: "Lost one" });
+
+  expect(within(panel).getByText("File not found")).toBeTruthy();
+  expect((within(panel).getByRole("button", { name: /^Play|No file/ }) as HTMLButtonElement).disabled).toBe(true);
+  expect(within(panel).queryByRole("button", { name: "Show in folder" })).toBeNull();
+});
+
+test("play and show in folder act on the job", async () => {
+  const calls = app();
+  render(History);
+
+  await pick("Photo finish");
+  const panel = screen.getByRole("complementary", { name: "Photo finish" });
+  await fireEvent.click(within(panel).getByRole("button", { name: "Play in your video player" }));
+  await fireEvent.click(within(panel).getByRole("button", { name: "Show in folder" }));
+
+  expect(calls.slice(1)).toEqual([
+    ["play", { id: 1 }],
+    ["show_in_folder", { id: 1 }],
+  ]);
+});
+
+test("encode again is only there with a next setting, and queues the job", async () => {
+  const calls = app();
+  render(History);
+
+  await pick("Photo finish");
+  expect(screen.queryByRole("button", { name: /^Encode again/ })).toBeNull();
+
+  await pick("I Dodged the roll");
+  await fireEvent.click(screen.getByRole("button", { name: "Encode again at higher quality" }));
+
+  expect(calls.at(-1)).toEqual(["reencode", { id: 3 }]);
+});
+
+test("a clip encoded again has the arrow before its title and no encode-again button", async () => {
+  app(() => [row(5, { title: "Again", status: "pending", reencoding: true, grade: "low" })]);
+  render(History);
+
+  await pick("Again");
+
+  expect(screen.getAllByRole("img", { name: "Encoding again" }).length).toBeGreaterThan(0);
+  expect(screen.queryByRole("button", { name: /^Encode again/ })).toBeNull();
+});
+
+test("the list reloads on queue-changed and the picked clip stays picked", async () => {
+  let list = rows;
+  app(() => list);
+  render(History);
+  await pick("I Dodged the roll");
+
+  list = [row(9, { title: "Brand new" }), ...rows];
+  await emit("queue-changed");
+
+  await screen.findByRole("button", { name: "Details: Brand new" });
+  expect(screen.getByRole("complementary", { name: "I Dodged the roll" })).toBeTruthy();
+});
+
+test("with no clips it says so", async () => {
+  app(() => []);
+  render(History);
+
+  expect(await screen.findByText("Nothing here")).toBeTruthy();
+});
+
+test("a failed command shows its error", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  mockIPC(
+    (cmd) => {
+      if (cmd === "history") throw "No library folder chosen yet";
+    },
+    { shouldMockEvents: true },
+  );
+  render(History);
+
+  expect(await screen.findByText(/No library folder chosen yet/)).toBeTruthy();
+  log.mockRestore();
+});

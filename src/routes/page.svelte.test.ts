@@ -108,3 +108,43 @@ test("on Review the header shows the video and walks the to-review videos", asyn
   expect(await screen.findByText("2 of 2 to review")).toBeTruthy();
   expect((screen.getByRole("button", { name: "Next video" }) as HTMLButtonElement).disabled).toBe(true);
 });
+
+test("the History tab shows the clips, and the popover's link to all history opens it", async () => {
+  const done = {
+    id: 1,
+    status: "done",
+    key: "PEAK/a.mp4",
+    title: "Photo finish",
+    game: "PEAK",
+    file_name: "Photo finish.mp4",
+    kept_s: 12,
+    output: "_Processed/PEAK/Photo finish.mp4",
+    error: null,
+    grade: "green",
+    can_reencode: false,
+    finished_at: new Date().toISOString(),
+    original_size: 4e8,
+    binned: true,
+    size: 4e7,
+    encoder: "svt-av1",
+    setting: 46,
+    vmaf_mean: 90,
+    vmaf_p1: 80,
+    band: { lo: 89, hi: 92, p1_floor: 76 },
+    reencoding: false,
+  };
+  app({ history: () => [done] });
+  render(Page);
+  await screen.findByTitle("a.mp4");
+
+  await fireEvent.click(screen.getByRole("button", { name: /^Jobs:/ }));
+  await fireEvent.click(screen.getByRole("button", { name: "Show all history" }));
+
+  expect(screen.getByRole("button", { name: "History" }).getAttribute("aria-current")).toBe("page");
+  expect(await screen.findByRole("button", { name: "Details: Photo finish" })).toBeTruthy();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await fireEvent.click(screen.getByRole("button", { name: "Library" }));
+  expect(screen.queryByLabelText("Find a clip")).toBeNull();
+  await fireEvent.click(screen.getByRole("button", { name: "History" }));
+  expect(screen.getByLabelText("Find a clip")).toBeTruthy();
+});

@@ -139,6 +139,13 @@ reading Deleted, with nothing to play.
   Quality (VMAF and 1% low), Band (its range and floor), Encoded (encoder and setting), Size, From
   (the original's file name); at its foot show in folder, compare, encode again (as on a Done row:
   only with a next setting, the same tooltips) and delete. Details added later go in the panel.
+- A row is one clip: a video with three clips has three rows. Saved takes every clip not failed.
+- A failed clip has no thumbnail or play; its panel shows the error, in red, in place of Quality and Band.
+- A clip being encoded again keeps its row as it was (file, scores, grade), the re-encode arrow before its
+  title, and no encode again.
+- A clip whose file is gone reads "File not found" in place of its sizes, with nothing to play or show.
+- A clip bigger than its original reads `+12%`, dim, not a saving. The list reloads as jobs change; the
+  picked clip stays picked.
 - Delete asks first, as Discard does: "Delete this clip?", "Its file is deleted; its scores stay.",
   Cancel and a red Delete. Refused while the clip's job waits or runs. The job stays, marked deleted,
   with its measurement.

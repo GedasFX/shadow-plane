@@ -148,5 +148,6 @@ test("only a pending job with its file is encoding again, and its grade says whi
   expect(encodingAgain(job(1))).toBeNull();
   expect(encodingAgain({ ...job(1), output, grade: "low" })).toBe("Encoding again at higher quality");
   expect(encodingAgain({ ...job(1), output, grade: "high" })).toBe("Encoding again, smaller");
+  expect(encodingAgain({ ...job(1, "running"), output, grade: "low" })).toBe("Encoding again at higher quality");
   expect(encodingAgain({ ...job(1, "done"), output })).toBeNull();
 });

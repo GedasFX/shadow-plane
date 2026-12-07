@@ -106,9 +106,12 @@ export function doneState(job: Job): { words: string; tone: Tone; tip: string; a
   return { words: "Saved", tone: "dim", tip: "Its quality couldn't be measured", again: null };
 }
 
-// An Up next job that already has its file is a re-encode; its grade says which way it goes.
+// The re-encode arrow's two paths, drawn in a 24 px box.
+export const AGAIN = ["M20 12a8 8 0 1 1-2.3-5.7", "M20 4v5h-5"];
+
+// A waiting or running job that already has its file is a re-encode; its grade says which way it goes.
 export function encodingAgain(job: Job) {
-  if (job.status !== "pending" || !job.output) return null;
+  if ((job.status !== "pending" && job.status !== "running") || !job.output) return null;
 
   return job.grade === "high" ? "Encoding again, smaller" : "Encoding again at higher quality";
 }

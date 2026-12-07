@@ -3,6 +3,7 @@
   import { onMount } from "svelte";
   import { update } from "$lib/api";
   import Header, { type Screen } from "$lib/Header.svelte";
+  import History from "$lib/History.svelte";
   import Library from "$lib/Library.svelte";
   import { follow } from "$lib/jobs.svelte";
   import { reviewNav } from "$lib/library";
@@ -50,6 +51,11 @@
   </div>
   {#if screen === "review"}
     <Review {open} onopen={openVideo} onnotice={notify} />
+  {/if}
+  {#if screen === "history"}
+    <div class="screen">
+      <History />
+    </div>
   {/if}
   {#if notice}
     <div class="toast {notice.kind}" role="status">

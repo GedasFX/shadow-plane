@@ -1,6 +1,7 @@
 <script lang="ts">
   import { cancelJob, type Job, pause, play, reencode, removeJob, resume, thumbUrl } from "./api";
   import {
+    AGAIN,
     chipText,
     doneState,
     encodingAgain,
@@ -23,7 +24,8 @@
     saved: "M5 12.5l4.5 4.5L19 7",
     idle: "M6 12h12",
   };
-  const AGAIN = ["M20 12a8 8 0 1 1-2.3-5.7", "M20 4v5h-5"];
+
+  let { onhistory }: { onhistory: () => void } = $props();
 
   let open = $state(false);
   let error = $state("");
@@ -52,6 +54,11 @@
     } catch (e) {
       error = String(e);
     }
+  }
+
+  function showHistory() {
+    open = false;
+    onhistory();
   }
 
   function away(e: Event) {
@@ -251,6 +258,7 @@
           <p class="empty">No jobs yet</p>
         {/if}
       </div>
+      <button class="all" onclick={showHistory}>Show all history</button>
       {#if error}<p class="error" role="alert">{error}</p>{/if}
     </div>
   {/if}
@@ -516,6 +524,16 @@
     padding: 8px;
     color: var(--dim);
     font-size: 13px;
+  }
+
+  .all {
+    box-sizing: border-box;
+    width: 100%;
+    padding: 10px 14px;
+    border-top: 1px solid var(--line);
+    color: var(--dim);
+    font-size: 12px;
+    text-align: left;
   }
 
   .error {
