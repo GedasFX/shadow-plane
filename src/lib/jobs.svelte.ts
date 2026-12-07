@@ -1,7 +1,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { JOB_PROGRESS, type JobProgress, QUEUE_CHANGED, type Queue, queue } from "./api";
 
-const empty: Queue = { running: null, pending: [], done: [], paused: false };
+const empty: Queue = { running: null, pending: [], done: [], paused: false, reason: null };
 
 // The queue shared by the header's chip and its popover; `seen` is the newest failed job the popover has shown.
 export const store = $state<{ queue: Queue; progress: JobProgress | null; seen: number }>({

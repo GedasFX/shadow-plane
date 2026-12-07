@@ -112,7 +112,10 @@
                 <span class="sub">{nowText(q, store.progress)}</span>
               </span>
             {:else}
-              <span class="what"><span class="name">Paused</span></span>
+              <span class="what">
+                <span class="name">Paused</span>
+                {#if q.reason}<span class="sub">{q.reason}</span>{/if}
+              </span>
             {/if}
             {#if q.paused}
               <button class="icon" aria-label="Resume" title="Resume" onclick={() => run(resume)}>

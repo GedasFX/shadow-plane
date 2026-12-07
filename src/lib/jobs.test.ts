@@ -27,7 +27,14 @@ const job = (id: number, status: Job["status"] = "pending"): Job => ({
   can_reencode: false,
 });
 
-const queue = (q: Partial<Queue> = {}): Queue => ({ running: null, pending: [], done: [], paused: false, ...q });
+const queue = (q: Partial<Queue> = {}): Queue => ({
+  running: null,
+  pending: [],
+  done: [],
+  paused: false,
+  reason: null,
+  ...q,
+});
 const progress = (p: Partial<JobProgress> = {}): JobProgress => ({
   id: 1,
   phase: "encode",

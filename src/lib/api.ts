@@ -51,7 +51,7 @@ export type Job = {
 };
 
 // `done` holds the last 5 finished or failed, newest first.
-export type Queue = { running: Job | null; pending: Job[]; done: Job[]; paused: boolean };
+export type Queue = { running: Job | null; pending: Job[]; done: Job[]; paused: boolean; reason: string | null };
 
 export type JobPhase = "encode" | "check";
 

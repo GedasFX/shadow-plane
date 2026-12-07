@@ -35,6 +35,8 @@ pub struct Queue {
     pub done: Vec<Job>,
     // New jobs wait; the one running, if any, is frozen.
     pub paused: bool,
+    // Why FFmpeg keeps it paused; none when it isn't.
+    pub reason: Option<String>,
 }
 
 const DONE_SHOWN: i64 = 5;
@@ -97,7 +99,7 @@ fn jobs(conn: &Connection, filter: &str) -> rusqlite::Result<Vec<Job>> {
     rows.collect()
 }
 
-pub fn queue(conn: &Connection, paused: bool) -> rusqlite::Result<Queue> {
+pub fn queue(conn: &Connection, paused: bool, reason: Option<String>) -> rusqlite::Result<Queue> {
     let running = jobs(
         conn,
         "WHERE j.status = 'running' ORDER BY j.position LIMIT 1",
@@ -115,6 +117,7 @@ pub fn queue(conn: &Connection, paused: bool) -> rusqlite::Result<Queue> {
         pending,
         done,
         paused,
+        reason,
     })
 }
 
@@ -350,7 +353,7 @@ mod tests {
         save(&mut conn, "one", &[(1.0, 3.0), (10.0, 14.0)]);
         save(&mut conn, "two", &[(5.0, 6.0)]);
 
-        let q = queue(&conn, false).unwrap();
+        let q = queue(&conn, false, None).unwrap();
 
         assert_eq!(titles(&q.pending), ["one", "two"]);
         let first = &q.pending[0];
@@ -392,7 +395,7 @@ mod tests {
 
         remove(&conn, b).unwrap();
 
-        let q = queue(&conn, false).unwrap();
+        let q = queue(&conn, false, None).unwrap();
         assert!(q.pending.is_empty() && q.done.is_empty());
         assert_eq!(q.running.unwrap().id, a);
         for id in [a, b] {
@@ -480,7 +483,7 @@ mod tests {
         )
         .unwrap();
 
-        let q = queue(&conn, false).unwrap();
+        let q = queue(&conn, false, None).unwrap();
 
         assert_eq!(titles(&q.done), ["c5", "c4", "c3", "c2", "c1"]);
         assert_eq!(q.done[0].error.as_deref(), Some("boom"));
@@ -506,7 +509,7 @@ mod tests {
         save(&mut conn, "a", &[(1.0, 2.0)]);
         conn.execute("DELETE FROM source", []).unwrap();
 
-        let q = queue(&conn, false).unwrap();
+        let q = queue(&conn, false, None).unwrap();
 
         assert_eq!(titles(&q.pending), ["a"]);
         assert!(q.pending[0].file_name.contains("PEAK"));
@@ -522,7 +525,7 @@ mod tests {
         assert_eq!(claim(&conn).unwrap(), Some(a));
         assert_eq!(claim(&conn).unwrap(), Some(b));
         assert_eq!(claim(&conn).unwrap(), None);
-        assert_eq!(queue(&conn, false).unwrap().running.unwrap().id, a);
+        assert_eq!(queue(&conn, false, None).unwrap().running.unwrap().id, a);
     }
 
     #[test]

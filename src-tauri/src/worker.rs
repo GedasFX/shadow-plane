@@ -1,7 +1,7 @@
 use crate::bin;
 use crate::clip_name;
 use crate::encode_args::{self, Source};
-use crate::ffmpeg::{Probe, Streams};
+use crate::ffmpeg::{Probe, Streams, Version};
 use crate::files;
 use crate::jobs;
 use crate::media;
@@ -82,6 +82,20 @@ pub trait Tools: Send + Sync + 'static {
     ) -> io::Result<Process>;
     fn probes(&self, file: &Path, size: (i64, i64), kept_s: f64) -> Result<(), String>;
     fn facts(&self, file: &Path) -> Result<Facts, String>;
+    fn version(&self) -> io::Result<Version>;
+}
+
+const MIN_MAJOR: u32 = 9;
+
+// Why the queue can't run: FFmpeg is missing or older than libvmaf's backlog fix.
+fn unfit(tools: &dyn Tools) -> Option<String> {
+    match tools.version() {
+        Ok(Version::Release { major, text }) if major < MIN_MAJOR => Some(format!(
+            "FFmpeg {MIN_MAJOR} or newer is needed; this is {text}"
+        )),
+        Ok(_) => None,
+        Err(e) => Some(e.to_string()),
+    }
 }
 
 #[cfg(windows)]
@@ -125,6 +139,10 @@ impl Tools for Real {
 
     fn probes(&self, file: &Path, size: (i64, i64), kept_s: f64) -> Result<(), String> {
         verify::probes(file, size, kept_s)
+    }
+
+    fn version(&self) -> io::Result<Version> {
+        crate::ffmpeg::version()
     }
 
     fn facts(&self, file: &Path) -> Result<Facts, String> {
@@ -204,6 +222,8 @@ impl Tracker {
 #[derive(Default)]
 struct State {
     paused: bool,
+    // Why FFmpeg keeps the queue paused; Resume checks again.
+    unfit: Option<String>,
     active: Option<Active>,
 }
 
@@ -287,6 +307,7 @@ impl Worker {
     ) -> rusqlite::Result<Worker> {
         jobs::reset_running(&db.lock().unwrap())?;
         let _ = fs::remove_dir_all(&stage);
+        let unfit = unfit(&tools);
 
         Ok(Worker {
             shared: Arc::new(Shared {
@@ -294,7 +315,11 @@ impl Worker {
                 tools: Box::new(tools),
                 stage,
                 emit: Box::new(emit),
-                state: Mutex::default(),
+                state: Mutex::new(State {
+                    paused: unfit.is_some(),
+                    unfit,
+                    active: None,
+                }),
                 wake: Condvar::new(),
             }),
         })
@@ -319,6 +344,10 @@ impl Worker {
 
     pub fn paused(&self) -> bool {
         self.shared.state.lock().unwrap().paused
+    }
+
+    pub fn unfit(&self) -> Option<String> {
+        self.shared.state.lock().unwrap().unfit.clone()
     }
 
     // The queue changed: tells the page and wakes the worker.
@@ -352,11 +381,14 @@ impl Worker {
     }
 
     pub fn resume(&self) -> Result<(), String> {
+        let unfit = unfit(self.shared.tools.as_ref());
         let thawed = {
             let mut state = self.shared.state.lock().unwrap();
-            state.paused = false;
+            state.paused = unfit.is_some();
+            state.unfit = unfit;
+            let paused = state.paused;
             match state.active.as_mut() {
-                Some(active) if active.frozen => active.thaw(Instant::now()),
+                Some(active) if active.frozen && !paused => active.thaw(Instant::now()),
                 _ => Ok(()),
             }
         };
@@ -820,6 +852,8 @@ mod tests {
         started: Mutex<Vec<String>>,
         // The -crf value of each encode, in order.
         settings: Mutex<Vec<String>>,
+        // The first line of `ffmpeg -version`; none is no FFmpeg.
+        version: Mutex<Option<&'static str>>,
     }
 
     struct FakeControl(Arc<Fake>, AtomicBool);
@@ -917,6 +951,13 @@ mod tests {
             Ok(())
         }
 
+        fn version(&self) -> io::Result<Version> {
+            let line = (*self.version.lock().unwrap())
+                .ok_or_else(|| crate::ffmpeg::not_installed(io::ErrorKind::NotFound.into()))?;
+
+            crate::ffmpeg::parse_version(line).ok_or_else(|| io::Error::other("unreadable"))
+        }
+
         fn facts(&self, _: &Path) -> Result<Facts, String> {
             Ok(Facts {
                 video_bps: 5_000_000,
@@ -960,6 +1001,7 @@ mod tests {
         }
         let db = Arc::new(Mutex::new(conn));
         let fake = Arc::new(Fake::default());
+        *fake.version.lock().unwrap() = Some("ffmpeg version 9.0.2-full_build-www.gyan.dev");
         let events = Arc::new(Mutex::new(Vec::new()));
         let log = events.clone();
         let worker = Worker::new(
@@ -1734,6 +1776,58 @@ mod tests {
 
         s.worker.resume().unwrap();
         until(|| s.status(second) == "done");
+    }
+
+    fn launch(s: &Setup) -> Worker {
+        let stage = s.stage.path().join("again");
+
+        Worker::new(s.db.clone(), s.fake.clone(), stage, |_| {}).unwrap()
+    }
+
+    #[test]
+    fn an_old_ffmpeg_pauses_the_queue_at_launch_and_resume_stays_paused_until_it_is_new() {
+        let s = setup();
+        let id = s.save(PEAK, "a");
+        *s.fake.version.lock().unwrap() = Some("ffmpeg version 8.1.2-full_build-www.gyan.dev");
+
+        let worker = launch(&s);
+
+        assert!(worker.paused());
+        assert_eq!(
+            worker.unfit().as_deref(),
+            Some("FFmpeg 9 or newer is needed; this is 8.1.2")
+        );
+        assert!(!worker.run_next());
+        assert_eq!(s.status(id), "pending");
+
+        worker.resume().unwrap();
+        assert!(worker.paused());
+        assert!(worker.unfit().is_some());
+        assert!(!worker.run_next());
+
+        *s.fake.version.lock().unwrap() = Some("ffmpeg version n9.0.2");
+        worker.resume().unwrap();
+        assert!(!worker.paused());
+        assert_eq!(worker.unfit(), None);
+        assert!(worker.run_next());
+        assert_eq!(s.status(id), "done");
+    }
+
+    #[test]
+    fn a_missing_ffmpeg_pauses_the_queue_with_its_own_reason() {
+        let s = setup();
+        let id = s.save(PEAK, "a");
+        *s.fake.version.lock().unwrap() = None;
+
+        let worker = launch(&s);
+
+        assert!(worker.paused());
+        assert_eq!(
+            worker.unfit().as_deref(),
+            Some("FFmpeg isn't installed or isn't on PATH")
+        );
+        assert!(!worker.run_next());
+        assert_eq!(s.status(id), "pending");
     }
 
     #[test]

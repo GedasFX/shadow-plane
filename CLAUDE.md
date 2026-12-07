@@ -26,7 +26,7 @@ Keep this file current. No changelog — git log is the history.
 | `src-tauri/src/jobs.rs` | the `job` table: one job per saved clip, queued by `review::save`; the queue for the popover, remove (pending becomes cancelled), a done job's file path (for `play`), `reencode` (a done job back in line) and the worker's claim and finish |
 | `src-tauri/src/bin.rs` | `bin`: moves a video to `_Bin/<key>` and flags its row; discard calls it before recording the decision |
 | `src-tauri/src/files.rs` | `move_file` (rename, else copy + SHA-1 compare + delete) and `copy_verified`; neither overwrites |
-| `src-tauri/src/ffmpeg.rs` | FFmpeg's tools, found on `PATH`, run without a console window: a video's length, size, frame rate and video bit rate; its audio track count and colour tags |
+| `src-tauri/src/ffmpeg.rs` | FFmpeg's tools, found on `PATH`, run without a console window; FFmpeg 9 or newer is required (`version`, checked by the worker): a video's length, size, frame rate and video bit rate; its audio track count and colour tags |
 | `src-tauri/src/encode_args.rs` | `normalise` a clip's pieces and `args`, the ffmpeg arguments for one encode (pure); the recipe lives here, and `fps` and `cut` are shared with the VMAF reference |
 | `src-tauri/src/quality.rs` | the quality setting an encode uses: the profile key (encoder, game, output tier, bits-per-pixel band), the VMAF band (the video's, its game's, the default target's, built-in), `record` a job's measurement, `predict` from the key's measurements (a fit, else the latest point shifted, else the band's default), `grade` a measurement against its band and `next_setting` for a re-encode; the legacy's slopes and defaults are constants here |
 | `src-tauri/src/encoder.rs` | `Encoder`, the app's one kill-on-close job; `start` runs ffmpeg below-normal in it, in a given folder, with progress, and `Running::wait` ends it and its `Control` (cloneable) pauses, resumes, kills; dropping the `Encoder` kills what runs in it |
@@ -71,3 +71,4 @@ release at launch and update themselves.
 
 - The frontend's `node_modules` is Linux's (bun in WSL): Windows runs only cargo, on an already built
   `build/`.
+- libvmaf before FFmpeg 9 queues frames without limit (a cheap source ran to 42 GB), which is why 9 is required.

@@ -9,7 +9,7 @@ beforeEach(() => mockConvertFileSrc("windows"));
 afterEach(() => {
   cleanup();
   clearMocks();
-  store.queue = { running: null, pending: [], done: [], paused: false };
+  store.queue = { running: null, pending: [], done: [], paused: false, reason: null };
   store.progress = null;
   store.seen = 0;
 });
@@ -31,7 +31,7 @@ const job = (id: number, status: Job["status"] = "pending", extra: Partial<Job> 
 
 function app(queue: Partial<Queue>) {
   const calls: [string, unknown][] = [];
-  store.queue = { running: null, pending: [], done: [], paused: false, ...queue };
+  store.queue = { running: null, pending: [], done: [], paused: false, reason: null, ...queue };
   mockIPC((cmd, args) => {
     calls.push([cmd, args]);
   });
@@ -135,6 +135,21 @@ test("paused, the popover offers Resume, even with nothing running", async () =>
   await fireEvent.click(screen.getByRole("button", { name: "Resume" }));
 
   expect(calls[0][0]).toBe("resume");
+});
+
+test("paused for FFmpeg, the reason shows under Paused; without one, no line", async () => {
+  app({ paused: true, reason: "FFmpeg 9 or newer is needed; this is 8.1.2", pending: [job(2)] });
+  render(JobChip);
+  await fireEvent.click(chip());
+
+  expect(screen.getByText("FFmpeg 9 or newer is needed; this is 8.1.2")).toBeTruthy();
+  cleanup();
+
+  app({ paused: true, pending: [job(2)] });
+  render(JobChip);
+  await fireEvent.click(chip());
+
+  expect(screen.queryByText(/FFmpeg/)).toBeNull();
 });
 
 test("no Now with nothing running", async () => {
@@ -253,7 +268,13 @@ test("Up next shows a re-encode with an arrow, which way it goes in its tooltip"
 });
 
 test("a command that fails shows its error", async () => {
-  store.queue = { running: null, pending: [], done: [job(8, "done", { output: "x.mp4" })], paused: false };
+  store.queue = {
+    running: null,
+    pending: [],
+    done: [job(8, "done", { output: "x.mp4" })],
+    paused: false,
+    reason: null,
+  };
   mockIPC(() => {
     throw "job.output.missing";
   });

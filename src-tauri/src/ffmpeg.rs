@@ -39,6 +39,13 @@ pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 const NOT_INSTALLED: &str = "FFmpeg isn't installed or isn't on PATH";
 
+#[derive(Debug, PartialEq)]
+pub enum Version {
+    Release { major: u32, text: String },
+    // A build that names no release counts as new.
+    Snapshot,
+}
+
 #[derive(Debug, Default, PartialEq)]
 pub struct Colour {
     pub space: Option<String>,
@@ -136,6 +143,17 @@ pub fn frame(video: &Path, jpeg: &Path) -> io::Result<()> {
     Ok(())
 }
 
+// The installed FFmpeg's version, from the first line of `ffmpeg -version`.
+pub fn version() -> io::Result<Version> {
+    let mut ffmpeg = Command::new("ffmpeg");
+    ffmpeg.arg("-version");
+
+    let output = run(ffmpeg)?;
+
+    parse_version(&String::from_utf8_lossy(&output.stdout))
+        .ok_or_else(|| io::Error::other("FFmpeg's version couldn't be read"))
+}
+
 pub fn run(mut tool: Command) -> io::Result<process::Output> {
     // A windowed app's console child opens a console window of its own unless told not to.
     #[cfg(windows)]
@@ -152,6 +170,32 @@ pub fn not_installed(e: io::Error) -> io::Error {
         io::ErrorKind::NotFound => io::Error::new(e.kind(), NOT_INSTALLED),
         _ => e,
     }
+}
+
+// "ffmpeg version 9.0.2-full_build-www.gyan.dev" and BtbN's "n9.0.2" are releases; a git snapshot
+// ("N-12345-g…", a date) names none.
+pub fn parse_version(text: &str) -> Option<Version> {
+    let line = text.lines().next()?;
+    let name = line
+        .strip_prefix("ffmpeg version ")?
+        .split_whitespace()
+        .next()?;
+    let name = name
+        .strip_prefix('n')
+        .filter(|n| n.starts_with(|c: char| c.is_ascii_digit()))
+        .unwrap_or(name);
+    let number = name.split('-').next()?;
+    let major = number
+        .split_once('.')
+        .and_then(|(major, _)| major.parse().ok());
+
+    Some(match major {
+        Some(major) => Version::Release {
+            major,
+            text: number.to_string(),
+        },
+        None => Version::Snapshot,
+    })
 }
 
 // The output decides, not the exit code: a file ffprobe fails on prints no video stream.
@@ -302,6 +346,41 @@ mod tests {
             missing.to_string(),
             "FFmpeg isn't installed or isn't on PATH"
         );
+    }
+
+    #[test]
+    fn reads_a_releases_version_and_takes_a_snapshot_as_new() {
+        let release = |major: u32, text: &str| {
+            Some(Version::Release {
+                major,
+                text: text.into(),
+            })
+        };
+
+        assert_eq!(
+            parse_version(
+                "ffmpeg version 9.0.2-full_build-www.gyan.dev Copyright (c) 2000-2026\nbuilt with gcc"
+            ),
+            release(9, "9.0.2")
+        );
+        assert_eq!(
+            parse_version("ffmpeg version n9.0.2 Copyright"),
+            release(9, "9.0.2")
+        );
+        assert_eq!(
+            parse_version("ffmpeg version 8.1.2-essentials_build"),
+            release(8, "8.1.2")
+        );
+        assert_eq!(
+            parse_version("ffmpeg version N-12345-gabcdef Copyright"),
+            Some(Version::Snapshot)
+        );
+        assert_eq!(
+            parse_version("ffmpeg version 2026-11-30-git-abc-full_build Copyright"),
+            Some(Version::Snapshot)
+        );
+        assert_eq!(parse_version("not ffmpeg at all"), None);
+        assert_eq!(parse_version(""), None);
     }
 
     #[test]

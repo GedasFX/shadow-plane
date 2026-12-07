@@ -6,14 +6,14 @@ import { follow, store } from "./jobs.svelte";
 
 afterEach(() => {
   clearMocks();
-  store.queue = { running: null, pending: [], done: [], paused: false };
+  store.queue = { running: null, pending: [], done: [], paused: false, reason: null };
   store.progress = null;
 });
 
 const job = (id: number) => ({ id, status: "running", key: "a.mp4", title: "t", kept_s: 60 });
 
 test("follow loads the queue, reloads on queue-changed and keeps the latest progress", async () => {
-  let current = { running: null, pending: [], done: [], paused: false } as unknown as Queue;
+  let current = { running: null, pending: [], done: [], paused: false, reason: null } as unknown as Queue;
   mockIPC((cmd) => (cmd === "queue" ? current : undefined), { shouldMockEvents: true });
   const stop = await follow();
   expect(store.queue.running).toBeNull();

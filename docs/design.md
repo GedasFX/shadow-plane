@@ -57,7 +57,8 @@ placeholder holds its place in the header).
   with a next setting has a re-encode icon at the row's end (tooltip: "Encode again at higher quality"
   or "Encode again, smaller"); without one the words' tooltip says "Already at the best setting" or
   "Already at the smallest setting". Up next shows a re-encode with the same arrow before its name.
-- Paused with nothing running (a cancel while paused), **Now** shows only "Paused" and Resume. A done
+- Paused with nothing running (a cancel while paused), **Now** shows only "Paused" and Resume. Paused
+  because FFmpeg is missing or older than 9 (checked at launch and on Resume), **Now** gives the reason, dim, under "Paused". A done
   job's play opens its file in the default video player; a failed one has no file to play.
 - A removed job is cancelled and shows nowhere; Done lists only finished and failed jobs. Discarding a video drops its jobs.
 - One job runs at a time: one encode already uses the whole machine.

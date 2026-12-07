@@ -115,7 +115,7 @@ async fn discard(app: tauri::AppHandle, key: String) -> Result<(), String> {
 
 #[tauri::command]
 fn queue(db: State<Db>, worker: State<Worker>) -> Result<jobs::Queue, String> {
-    jobs::queue(&db.0.lock().unwrap(), worker.paused()).map_err(|e| e.to_string())
+    jobs::queue(&db.0.lock().unwrap(), worker.paused(), worker.unfit()).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
