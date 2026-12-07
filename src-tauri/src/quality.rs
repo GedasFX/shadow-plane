@@ -185,6 +185,14 @@ pub fn points(conn: &Connection, key: &Key) -> rusqlite::Result<Vec<Point>> {
     points.collect()
 }
 
+// The settings a job has been measured at.
+pub fn job_settings(conn: &Connection, job_id: i64) -> rusqlite::Result<Vec<f64>> {
+    let mut rows = conn.prepare("SELECT setting FROM quality_measurement WHERE job_id = ?1")?;
+    let settings = rows.query_map([job_id], |row| row.get(0))?;
+
+    settings.collect()
+}
+
 // A job's measured encode becomes a point of its profile; the profile is made with its first one.
 pub fn record(
     conn: &Connection,
@@ -259,9 +267,9 @@ pub fn predict(points: &[Point], band: Band, bpp_band: BppBand) -> Prediction {
     setting(How::Default, bpp_band.setting())
 }
 
-// A least-squares line of the metric over the setting, solved for the target; None under two points,
-// with every point at one setting, or too flat.
-fn solve(points: &[Point], metric: impl Fn(&Point) -> f64, target: f64) -> Option<f64> {
+// A least-squares line of the metric over the setting: (slope, mean setting, mean metric); None under
+// two points, with every point at one setting, or too flat to invert.
+fn fit(points: &[Point], metric: impl Fn(&Point) -> f64) -> Option<(f64, f64, f64)> {
     if points.len() < 2 {
         return None;
     }
@@ -279,7 +287,86 @@ fn solve(points: &[Point], metric: impl Fn(&Point) -> f64, target: f64) -> Optio
     }
 
     let slope = num / den;
-    (slope <= -FLATEST_SLOPE).then(|| mean_x + (target - mean_y) / slope)
+    (slope <= -FLATEST_SLOPE).then_some((slope, mean_x, mean_y))
+}
+
+fn solve(points: &[Point], metric: impl Fn(&Point) -> f64, target: f64) -> Option<f64> {
+    let (slope, mean_x, mean_y) = fit(points, metric)?;
+
+    Some(mean_x + (target - mean_y) / slope)
+}
+
+// VMAF points lost per setting step, (mean, 1% low): the key's own fit where it has one, else the bpp
+// band's measured defaults.
+pub fn slopes(points: &[Point], bpp_band: BppBand) -> (f64, f64) {
+    let (mean, p1) = bpp_band.slopes();
+
+    (
+        fit(points, |p| p.mean).map_or(mean, |(slope, ..)| -slope),
+        fit(points, |p| p.p1).map_or(p1, |(slope, ..)| -slope),
+    )
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Grade {
+    // Inside the band.
+    Green,
+    // Under it: the mean, or the 1% low under its floor.
+    Low,
+    // The mean over it: quality paid for and not needed.
+    High,
+}
+
+impl Grade {
+    pub fn name(self) -> &'static str {
+        match self {
+            Grade::Green => "green",
+            Grade::Low => "low",
+            Grade::High => "high",
+        }
+    }
+}
+
+// The floor is one-sided: a high 1% low is fine.
+pub fn grade(mean: f64, p1: f64, band: Band) -> Grade {
+    if p1 < band.p1_floor || mean < band.lo {
+        Grade::Low
+    } else if mean > band.hi {
+        Grade::High
+    } else {
+        Grade::Green
+    }
+}
+
+// The cap on one step: a smaller one made trimming crawl.
+const MAX_STEP: f64 = 14.0;
+
+// The setting to try after a measurement, by the slopes of `slopes`; None for a green one, when it
+// lands on the current setting (a range end) or on one already `tried`.
+pub fn next_setting(
+    grade: Grade,
+    setting: f64,
+    (mean, p1): (f64, f64),
+    band: Band,
+    (mean_slope, p1_slope): (f64, f64),
+    tried: &[f64],
+) -> Option<f64> {
+    let next = match grade {
+        Grade::Green => return None,
+        Grade::Low => {
+            let need = ((band.mid() - mean) / mean_slope).max((band.p1_floor - p1) / p1_slope);
+            let step = need.ceil().clamp(1.0, MAX_STEP);
+            (setting - step).max(MIN_SETTING)
+        }
+        Grade::High => {
+            let step = ((mean - band.mid()) / mean_slope)
+                .floor()
+                .clamp(1.0, MAX_STEP);
+            (setting + step).min(MAX_SETTING)
+        }
+    };
+
+    (next != setting && !tried.contains(&next)).then_some(next)
 }
 
 #[cfg(test)]
@@ -384,6 +471,92 @@ mod tests {
         assert_eq!(default(BppBand::Rich).setting, 46.0);
         assert_eq!(default(BppBand::Extreme).setting, 48.0);
         assert_eq!(default(BppBand::Mid).how, How::Default);
+    }
+
+    #[test]
+    fn a_grade_is_low_under_the_band_or_the_floor_high_over_it_else_green() {
+        // BAND: mean 90 to 93, 1% low floor 77.
+        assert_eq!(grade(91.0, 80.0, BAND), Grade::Green);
+        assert_eq!(grade(90.0, 77.0, BAND), Grade::Green);
+        assert_eq!(grade(93.0, 77.0, BAND), Grade::Green);
+        assert_eq!(grade(89.9, 80.0, BAND), Grade::Low);
+        assert_eq!(grade(91.0, 76.9, BAND), Grade::Low);
+        assert_eq!(grade(93.1, 80.0, BAND), Grade::High);
+    }
+
+    #[test]
+    fn the_floor_is_one_sided_and_binds_before_a_high_mean() {
+        assert_eq!(grade(91.0, 99.0, BAND), Grade::Green);
+        assert_eq!(grade(95.0, 70.0, BAND), Grade::Low);
+    }
+
+    // Midpoint 91.5, floor 77; slopes 0.5 (mean) and 1.0 (1% low).
+    const SLOPES: (f64, f64) = (0.5, 1.0);
+
+    fn next(grade: Grade, setting: f64, scores: (f64, f64)) -> Option<f64> {
+        next_setting(grade, setting, scores, BAND, SLOPES, &[])
+    }
+
+    #[test]
+    fn a_low_clip_steps_down_by_what_the_mean_needs() {
+        // (91.5 - 87.5) / 0.5 = 8; the 1% low is above its floor.
+        assert_eq!(next(Grade::Low, 50.0, (87.5, 80.0)), Some(42.0));
+    }
+
+    #[test]
+    fn a_low_clip_steps_down_by_what_the_1_percent_low_needs_when_that_is_more() {
+        // Mean: (91.5 - 90.5) / 0.5 = 2. 1% low: (77 - 70) / 1.0 = 7.
+        assert_eq!(next(Grade::Low, 50.0, (90.5, 70.0)), Some(43.0));
+    }
+
+    #[test]
+    fn a_low_step_rounds_up_is_at_least_one_and_at_most_fourteen() {
+        // (91.5 - 89.8) / 0.5 = 3.4 up to 4.
+        assert_eq!(next(Grade::Low, 50.0, (89.8, 80.0)), Some(46.0));
+        // The mean needs 0; the 1% low 0.1 up to 1.
+        assert_eq!(next(Grade::Low, 50.0, (91.5, 76.9)), Some(49.0));
+        // (91.5 - 70) / 0.5 = 43, capped.
+        assert_eq!(next(Grade::Low, 50.0, (70.0, 80.0)), Some(36.0));
+    }
+
+    #[test]
+    fn a_high_clip_steps_up_by_what_the_mean_allows_rounded_down() {
+        // (93.6 - 91.5) / 0.5 = 4.2 down to 4.
+        assert_eq!(next(Grade::High, 50.0, (93.6, 90.0)), Some(54.0));
+        // (93.2 - 91.5) / 3.0 = 0.57 down to 0, held at 1.
+        let slow = next_setting(Grade::High, 50.0, (93.2, 90.0), BAND, (3.0, 1.0), &[]);
+        assert_eq!(slow, Some(51.0));
+        // (100 - 91.5) / 0.5 = 17, capped.
+        assert_eq!(next(Grade::High, 40.0, (100.0, 90.0)), Some(54.0));
+    }
+
+    #[test]
+    fn the_next_setting_stays_in_range_and_none_lands_on_the_end() {
+        // 22 - 14 = 8, held at 20.
+        assert_eq!(next(Grade::Low, 22.0, (70.0, 80.0)), Some(20.0));
+        assert_eq!(next(Grade::Low, 20.0, (70.0, 80.0)), None);
+        // 56 + 14 = 70, held at 58.
+        assert_eq!(next(Grade::High, 56.0, (100.0, 90.0)), Some(58.0));
+        assert_eq!(next(Grade::High, 58.0, (100.0, 90.0)), None);
+    }
+
+    #[test]
+    fn a_setting_the_job_measured_is_not_tried_again_and_green_has_none() {
+        let tried = [42.0, 50.0];
+        let low = next_setting(Grade::Low, 50.0, (87.5, 80.0), BAND, SLOPES, &tried);
+        assert_eq!(low, None);
+        assert_eq!(next(Grade::Green, 50.0, (91.0, 80.0)), None);
+    }
+
+    #[test]
+    fn the_slopes_are_the_fits_where_the_points_have_one_else_the_bpp_bands() {
+        // Mean 92 at 40 and 84 at 50: 0.8 a step; 1% low 85 and 75: 1.0.
+        let steep = [point(40.0, 92.0, 85.0), point(50.0, 84.0, 75.0)];
+        assert_eq!(slopes(&steep, BppBand::Mid), (0.8, 1.0));
+        // A flat mean can't be inverted: mid's 0.57 stands in.
+        let flat = [point(40.0, 90.0, 85.0), point(50.0, 90.0, 75.0)];
+        assert_eq!(slopes(&flat, BppBand::Mid), (0.57, 1.0));
+        assert_eq!(slopes(&[], BppBand::Lean), (0.37, 1.14));
     }
 
     #[test]

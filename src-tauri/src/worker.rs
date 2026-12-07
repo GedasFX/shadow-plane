@@ -496,7 +496,7 @@ impl Worker {
         }
         self.not_cancelled()?;
 
-        self.measure(&input, &pieces, staged, &plan, id)?;
+        self.measure(&input, &pieces, staged, &plan, &job)?;
 
         publish(root, staged, &job.game, &job.file_name).map_err(failed)
     }
@@ -522,8 +522,9 @@ impl Worker {
         pieces: &[Piece],
         staged: &Path,
         plan: &Plan,
-        id: i64,
+        job: &jobs::Job,
     ) -> Result<(), Stop> {
+        let id = job.id;
         let args = vmaf::args(input, pieces, staged, &log_name(id));
         let span = (DECODE_SHARE, 1.0);
         match self.run(id, Phase::Check, &args, kept_s(pieces), span) {
@@ -552,10 +553,35 @@ impl Worker {
         let now = chrono::Utc::now().to_rfc3339();
         let db = self.shared.db.lock().unwrap();
         let tx = db.unchecked_transaction().map_err(failed)?;
-        jobs::set_vmaf(&tx, id, scores.mean, scores.p1).map_err(failed)?;
         quality::record(&tx, &plan.key, id, mbps, &point, &now).map_err(failed)?;
+        let (grade, next) = Self::grade(&tx, job, plan, &point).map_err(failed)?;
+        jobs::set_scores(&tx, id, (scores.mean, scores.p1), grade, next).map_err(failed)?;
 
         tx.commit().map_err(failed)
+    }
+
+    // The point's grade against the job's band, and the setting to try next: by the profile's slopes,
+    // never one the job has measured already.
+    fn grade(
+        conn: &Connection,
+        job: &jobs::Job,
+        plan: &Plan,
+        point: &quality::Point,
+    ) -> rusqlite::Result<(quality::Grade, Option<f64>)> {
+        let band = quality::band(conn, &job.key, &job.game)?;
+        let grade = quality::grade(point.mean, point.p1, band);
+        let slopes = quality::slopes(&quality::points(conn, &plan.key)?, plan.key.bpp_band);
+        let tried = quality::job_settings(conn, job.id)?;
+        let next = quality::next_setting(
+            grade,
+            point.setting,
+            (point.mean, point.p1),
+            band,
+            slopes,
+            &tried,
+        );
+
+        Ok((grade, next))
     }
 
     fn not_cancelled(&self) -> Result<(), Stop> {
@@ -1059,6 +1085,67 @@ mod tests {
                 .unwrap();
         assert_eq!(band, "lean");
         assert!(s.staged().is_empty());
+    }
+
+    fn grade_of(s: &Setup, id: i64) -> (Option<String>, Option<f64>) {
+        s.db.lock()
+            .unwrap()
+            .query_row(
+                "SELECT grade, next_setting FROM job WHERE id = ?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap()
+    }
+
+    // The default band is 89 to 92, midpoint 90.5, 1% low floor 76; lean's slopes are 0.37 and 1.14, and
+    // a lean clip starts at 52.
+    #[test]
+    fn a_job_in_its_band_is_green_with_no_next_setting() {
+        let s = setup();
+        *s.fake.vmaf_log.lock().unwrap() = Some(log(120, 90.0));
+        let id = s.save(PEAK, "a");
+
+        s.worker.run_next();
+
+        assert_eq!(grade_of(&s, id), (Some("green".to_string()), None));
+        assert!(!s.job(id).can_reencode);
+    }
+
+    #[test]
+    fn a_job_under_its_band_is_low_and_gets_the_lower_setting() {
+        let s = setup();
+        // (90.5 - 87) / 0.37 = 9.46 up to 10: 52 - 10.
+        *s.fake.vmaf_log.lock().unwrap() = Some(log(120, 87.0));
+        let id = s.save(PEAK, "a");
+
+        s.worker.run_next();
+
+        assert_eq!(grade_of(&s, id), (Some("low".to_string()), Some(42.0)));
+        assert!(s.job(id).can_reencode);
+    }
+
+    #[test]
+    fn a_job_over_its_band_is_high_and_gets_the_higher_setting() {
+        let s = setup();
+        // (93 - 90.5) / 0.37 = 6.76 down to 6: 52 + 6.
+        *s.fake.vmaf_log.lock().unwrap() = Some(log(120, 93.0));
+        let id = s.save(PEAK, "a");
+
+        s.worker.run_next();
+
+        assert_eq!(grade_of(&s, id), (Some("high".to_string()), Some(58.0)));
+    }
+
+    #[test]
+    fn a_job_with_no_measurement_has_no_grade() {
+        let s = setup();
+        let id = s.save(PEAK, "a");
+
+        s.worker.run_next();
+
+        assert_eq!(grade_of(&s, id), (None, None));
+        assert!(!s.job(id).can_reencode);
     }
 
     #[test]

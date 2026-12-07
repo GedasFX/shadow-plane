@@ -1,6 +1,7 @@
 use crate::clip_name;
 use crate::ffmpeg::Probe;
 use crate::library;
+use crate::quality;
 use crate::review::{Error, Piece, file_of};
 use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
@@ -19,6 +20,12 @@ pub struct Job {
     pub kept_s: f64,
     pub output: Option<String>,
     pub error: Option<String>,
+    // `green`, `low` or `high` against the quality band; None until measured, or when it couldn't be.
+    pub grade: Option<String>,
+    // A done, graded job with a setting to try next can be encoded again.
+    pub can_reencode: bool,
+    #[serde(skip)]
+    pub next_setting: Option<f64>,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -45,7 +52,7 @@ const JOBS: &str = "SELECT j.id, j.status, c.decision_source, c.title, c.game, c
         coalesce(s.modified_ms, 0),
         (SELECT coalesce(sum(end_s - start_s), 0) FROM segment WHERE clip_id = c.id),
         (SELECT start_s FROM segment WHERE clip_id = c.id ORDER BY position LIMIT 1),
-        j.output, j.error
+        j.output, j.error, j.grade, j.next_setting
      FROM job j JOIN clip c ON c.id = j.clip_id LEFT JOIN source s ON s.path = c.decision_source";
 
 fn job(row: &rusqlite::Row) -> rusqlite::Result<Job> {
@@ -55,10 +62,14 @@ fn job(row: &rusqlite::Row) -> rusqlite::Result<Job> {
     let title = title.unwrap_or_default();
     let game = game.unwrap_or_else(|| library::game(&key));
     let start_s: Option<f64> = row.get(9)?;
+    let status: String = row.get(1)?;
+    let grade: Option<String> = row.get(12)?;
+    let next_setting: Option<f64> = row.get(13)?;
 
     Ok(Job {
         id: row.get(0)?,
-        status: row.get(1)?,
+        can_reencode: status == "done" && grade.is_some() && next_setting.is_some(),
+        status,
         file_name: clip_name::file_name(
             &game,
             &title,
@@ -71,6 +82,8 @@ fn job(row: &rusqlite::Row) -> rusqlite::Result<Job> {
         kept_s: row.get(8)?,
         output: row.get(10)?,
         error: row.get(11)?,
+        grade,
+        next_setting,
         key,
         title,
         game,
@@ -190,11 +203,17 @@ pub fn set_encode(conn: &Connection, id: i64, encoder: &str, setting: f64) -> ru
     Ok(())
 }
 
-// The scores of the finished encode.
-pub fn set_vmaf(conn: &Connection, id: i64, mean: f64, p1: f64) -> rusqlite::Result<()> {
+// The scores of the finished encode, its grade and the setting to try next.
+pub fn set_scores(
+    conn: &Connection,
+    id: i64,
+    (mean, p1): (f64, f64),
+    grade: quality::Grade,
+    next_setting: Option<f64>,
+) -> rusqlite::Result<()> {
     conn.execute(
-        "UPDATE job SET vmaf_mean = ?2, vmaf_p1 = ?3 WHERE id = ?1",
-        (id, mean, p1),
+        "UPDATE job SET vmaf_mean = ?2, vmaf_p1 = ?3, grade = ?4, next_setting = ?5 WHERE id = ?1",
+        (id, mean, p1, grade.name(), next_setting),
     )?;
     Ok(())
 }

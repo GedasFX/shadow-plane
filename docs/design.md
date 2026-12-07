@@ -61,6 +61,11 @@ placeholder holds its place in the header).
   one is kept on the job and as a measurement of its profile, which outlives the clip. Then it lands in
   `_Processed/<game>/<file name>` (` (2)`, ` (3)` when taken; never overwritten). The original goes
   to `_Bin` once every job of its video is done; a failed, cancelled or pending one keeps it.
+- A measured clip is graded against its quality band: low (the mean under it, or the 1% low under its
+  floor), high (the mean over it) or green; the floor is one-sided. Off its band it also gets the setting
+  to try next: low steps down by the larger of what the mean and the 1% low need, high up by what the
+  mean allows, 1 to 14 steps within 20 to 58 by the profile's fitted slopes (the bpp band's defaults
+  without a fit); none at a range end or on a setting the job already measured.
 - Pause freezes the running encode and holds the queue; it isn't remembered across a restart.
   Cancel kills the running job. Discarding a video being encoded is refused.
 
