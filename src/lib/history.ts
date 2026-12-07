@@ -127,3 +127,6 @@ export function scoresText(row: HistoryRow) {
 export const bandText = (band: Band) => `${band.lo}–${band.hi} · floor ${band.p1_floor}`;
 
 export const canPlay = (row: HistoryRow) => !failed(row) && !row.deleted && row.size !== null;
+
+// A wipe needs the clip's file and an original still in the index; a clip being encoded again waits.
+export const canCompare = (row: HistoryRow) => canPlay(row) && row.status === "done" && row.original_size !== null;

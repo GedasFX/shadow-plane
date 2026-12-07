@@ -11,9 +11,11 @@
     reencode,
     showInFolder,
   } from "./api";
+  import Compare from "./Compare.svelte";
   import GamesFilter from "./GamesFilter.svelte";
   import {
     bandText,
+    canCompare,
     canPlay,
     encodedText,
     filterHistory,
@@ -38,6 +40,7 @@
   let games = $state<string[]>([]);
   let pickedId = $state<number | null>(null);
   let confirmingId = $state<number | null>(null);
+  let comparingId = $state<number | null>(null);
 
   const shown = $derived(filterHistory(rows, { filter, search, games }));
   const groups = $derived(groupByDay(shown, new Date()));
@@ -238,6 +241,26 @@
         {#if picked.size !== null && !picked.deleted}
           {@render folder(picked, "large")}
         {/if}
+        {#if canCompare(picked)}
+          {@const id = picked.id}
+          <button
+            class="act large"
+            aria-label="Compare with the original"
+            title="Compare with the original"
+            onclick={() => (comparingId = id)}
+          >
+            <svg
+              aria-hidden="true"
+              width="17"
+              height="17"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M12 3v18" /></svg
+            >
+          </button>
+        {/if}
         {#if grade.again}
           {@const id = picked.id}
           <button
@@ -302,11 +325,15 @@
         {/if}
       </span>
     </aside>
+    {#if comparingId === picked.id}
+      <Compare row={picked} onclose={() => (comparingId = null)} />
+    {/if}
   {/if}
 </div>
 
 <style>
   .history {
+    position: relative;
     flex: 1;
     min-width: 0;
     min-height: 0;

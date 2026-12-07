@@ -157,6 +157,11 @@ reading Deleted, with nothing to play.
   right of it, at the same moment (clip time mapped back through its pieces in frames); dragging
   anywhere on the picture moves the divider. Below: back a frame, play, forward a frame, the time, and
   the clip's bar with its pieces' joins. Esc closes.
+- Compare is a wipe alone: no side by side, no zoom. The clip is the master and plays its sound; the
+  original, muted, follows it: exact on a seek, a step or a pause, resynced past five frames of drift
+  while playing. The original's frame is its first one at or after the piece's start (what the encode's
+  cut kept), plus the frames into the piece, plus half a frame. The clip shows alone until the pieces
+  arrive. The button is for a done clip with its file and an original still in the index.
 
 ## Which stage builds what
 

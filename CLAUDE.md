@@ -17,9 +17,10 @@ Keep this file current. No changelog — git log is the history.
 | `src/lib/jobs.svelte.ts` | the job queue shared by the header: `store.queue` and the latest `store.progress`, loaded and kept current by `follow()` (the page starts it) |
 | `src/lib/jobs.ts` | the chip's logic: its phase, percentage, time left, words, the failure count, a Done row's state (Deleted too) and re-encode tooltip; pure |
 | `src/lib/history.ts` | the History screen's logic: search, All/Saved/Failed and the games filter, rows by day, sizes and the saving, the grade word, the setting text; pure |
+| `src/lib/compare.ts` | the wipe's logic: clip time to the original's seek time (by piece, first frame, half a frame), frame steps on the encode's fps grid, the drift rule, the pieces' joins, a pointer's place across a box; pure |
 | `src/lib/clip.ts` | the Review's clip: its pieces, the selected one, set an end, split, remove, reorder, the kept length and the play-the-kept-part order; pure |
 | `src/lib/timeline.ts` | the timeline's maths: zoom window, pan, ruler marks, time and frame; pure |
-| `src/lib/` | components (`Header`, `JobChip` (the chip and its popover: Done states, re-encode), `Library`, `GamesFilter`, `History` (the screen, its side panel with delete and its confirm; loads `history`, reloads on `queue-changed`), `VideoCard`, `Review` with its `Player`, `Timeline` and `ClipColumn`, the right column); each tested beside it (`*.test.ts`) in happy-dom, Tauri mocked with `mockIPC` |
+| `src/lib/` | components (`Header`, `JobChip` (the chip and its popover: Done states, re-encode), `Library`, `GamesFilter`, `History` (the screen, its side panel with compare, delete and its confirm; loads `history`, reloads on `queue-changed`), `Compare` (the wipe over History: the clip from `clip/<id>`, the original from `video/<key>`, the pieces from the `compare` command), `VideoCard`, `Review` with its `Player`, `Timeline` and `ClipColumn`, the right column); each tested beside it (`*.test.ts`) in happy-dom, Tauri mocked with `mockIPC` |
 | `src-tauri/` | the Rust app: `src/main.rs`; `capabilities/` (what the page may call) |
 | `src-tauri/src/db.rs`, `src-tauri/migrations/` | SQLite in the app's data folder; numbered migrations applied at start |
 | `src-tauri/src/settings.rs` | the `setting` table: the library folder |

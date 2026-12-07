@@ -327,3 +327,30 @@ test("a failed clip's panel has no delete", async () => {
 
   expect(screen.queryByRole("button", { name: "Delete this clip" })).toBeNull();
 });
+
+test("compare opens over the history from the panel, and Esc closes it", async () => {
+  const calls = app();
+  render(History);
+
+  await pick("Photo finish");
+  const panel = screen.getByRole("complementary", { name: "Photo finish" });
+  await fireEvent.click(within(panel).getByRole("button", { name: "Compare with the original" }));
+
+  expect(screen.getByRole("region", { name: "Compare with the original" })).toBeTruthy();
+  expect(calls).toContainEqual(["compare", { id: 1 }]);
+
+  await fireEvent.keyDown(window, { key: "Escape" });
+  expect(screen.queryByRole("region", { name: "Compare with the original" })).toBeNull();
+});
+
+test("a deleted clip, a lost file or a gone original has no compare button", async () => {
+  app(() => [...rows, gone, row(7, { title: "No original", original_size: null, finished_at: yesterday() })]);
+  render(History);
+
+  for (const title of ["Binned it", "Lost one", "No original", "Its Charizard"]) {
+    await pick(title);
+    const panel = screen.getByRole("complementary", { name: title });
+    expect(within(panel).queryByRole("button", { name: "Compare with the original" }), title).toBeNull();
+    await pick(title);
+  }
+});

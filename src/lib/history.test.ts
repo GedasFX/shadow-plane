@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import type { HistoryRow } from "./api";
 import {
   bandText,
+  canCompare,
   canPlay,
   dayLabel,
   encodedText,
@@ -188,4 +189,13 @@ test("a deleted clip is listed under All only, with no sizes, saving or play", (
   expect(sizesText(gone)).toBe("");
   expect(saving(gone)).toBeNull();
   expect(canPlay(gone)).toBe(false);
+});
+
+test("only a done clip with its file and an indexed original can be compared", () => {
+  expect(canCompare(row(1))).toBe(true);
+  expect(canCompare(row(1, { deleted: true }))).toBe(false);
+  expect(canCompare(row(1, { size: null }))).toBe(false);
+  expect(canCompare(row(1, { original_size: null }))).toBe(false);
+  expect(canCompare(row(1, { status: "failed" }))).toBe(false);
+  expect(canCompare(row(1, { status: "pending", reencoding: true }))).toBe(false);
 });
