@@ -56,7 +56,8 @@ placeholder holds its place in the header).
   **Failed** (red); a clip whose quality couldn't be measured reads Saved, dim. A clip off its band
   with a next setting has a re-encode icon at the row's end (tooltip: "Encode again at higher quality"
   or "Encode again, smaller"); without one the words' tooltip says "Already at the best setting" or
-  "Already at the smallest setting". Up next shows a re-encode with the same arrow before its name.
+  "Already at the smallest setting". A deleted clip reads **Deleted** (dim), with no play and no
+  re-encode. Up next shows a re-encode with the same arrow before its name.
 - Paused with nothing running (a cancel while paused), **Now** shows only "Paused" and Resume. Paused
   because FFmpeg is missing or older than 9 (checked at launch and on Resume), **Now** gives the reason, dim, under "Paused". A done
   job's play opens its file in the default video player; a failed one has no file to play.
@@ -149,7 +150,9 @@ reading Deleted, with nothing to play.
   picked clip stays picked.
 - Delete asks first, as Discard does: "Delete this clip?", "Its file is deleted; its scores stay.",
   Cancel and a red Delete. Refused while the clip's job waits or runs. The job stays, marked deleted,
-  with its measurement.
+  with its measurement; a file already gone still marks it. No undo; the original stays as it was.
+- A deleted clip's row is dim, its title struck through, its grade reads Deleted (`faint`); its panel
+  keeps its details with no actions. Only All lists it; Saved and Failed don't.
 - Compare opens over the screen: a wipe, one picture with the clip left of a divider and the original
   right of it, at the same moment (clip time mapped back through its pieces in frames); dragging
   anywhere on the picture moves the divider. Below: back a frame, play, forward a frame, the time, and

@@ -48,13 +48,13 @@ fn rows(conn: &Connection) -> rusqlite::Result<Vec<Row>> {
         let job = jobs::job(row)?;
 
         Ok(Row {
-            finished_at: row.get(14)?,
-            encoder: row.get(15)?,
-            setting: row.get(16)?,
-            vmaf_mean: row.get(17)?,
-            vmaf_p1: row.get(18)?,
-            original_size: row.get(19)?,
-            binned: row.get(20)?,
+            finished_at: row.get(15)?,
+            encoder: row.get(16)?,
+            setting: row.get(17)?,
+            vmaf_mean: row.get(18)?,
+            vmaf_p1: row.get(19)?,
+            original_size: row.get(20)?,
+            binned: row.get(21)?,
             reencoding: matches!(job.status.as_str(), "pending" | "running"),
             band: quality::band(conn, &job.key, &job.game)?,
             size: None,
@@ -85,6 +85,9 @@ pub fn list(db: &Mutex<Connection>, root: &Path) -> rusqlite::Result<Vec<Row>> {
 // below the library folder; Explorer wants backslashes.
 pub fn show_args(conn: &Connection, root: &Path, id: i64) -> Result<[OsString; 2], Error> {
     let job = jobs::get(conn, id)?.ok_or(Error::Invalid("job.id.unknown"))?;
+    if job.deleted {
+        return Err(Error::Invalid("job.clip.deleted"));
+    }
     let output = job.output.ok_or(Error::Invalid("job.output.missing"))?;
     let file = media::below(root, &output).ok_or(Error::Invalid("job.output.outside"))?;
     let file = file.to_string_lossy().replace('/', "\\");
@@ -269,5 +272,27 @@ mod tests {
                 .unwrap();
             assert_eq!(refused(&conn, 1), "job.output.outside", "{output}");
         }
+    }
+
+    #[test]
+    fn a_deleted_clip_stays_listed_as_deleted_with_no_folder_to_show() {
+        let mut conn = library();
+        save(&mut conn, "a", &[(1.0, 2.0)]);
+        let root = tempfile::tempdir().unwrap();
+        conn.execute(
+            "UPDATE job SET status = 'done', output = 'a.mp4', finished_at = '2026-12-02T10:00:00Z' WHERE id = 1",
+            [],
+        )
+        .unwrap();
+        fs::write(root.path().join("a.mp4"), b"clip").unwrap();
+        jobs::delete(&conn, root.path(), 1, "2026-12-07T10:00:00Z").unwrap();
+        let db = Mutex::new(conn);
+
+        let rows = list(&db, root.path()).unwrap();
+
+        assert_eq!(titles(&rows), ["a"]);
+        assert!(rows[0].job.deleted && rows[0].size.is_none());
+        let refused = show_args(&db.lock().unwrap(), root.path(), 1);
+        assert!(matches!(refused, Err(Error::Invalid("job.clip.deleted"))));
     }
 }

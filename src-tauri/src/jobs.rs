@@ -1,10 +1,13 @@
 use crate::clip_name;
 use crate::ffmpeg::Probe;
 use crate::library;
+use crate::media;
 use crate::quality;
 use crate::review::{Error, Piece, file_of};
 use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -24,6 +27,8 @@ pub struct Job {
     pub grade: Option<String>,
     // A done, graded job with a setting to try next can be encoded again.
     pub can_reencode: bool,
+    // The clip's file was deleted; the job and its scores stay.
+    pub deleted: bool,
     #[serde(skip)]
     pub next_setting: Option<f64>,
 }
@@ -55,7 +60,7 @@ pub const COLUMNS: &str = "j.id, j.status, c.decision_source, c.title, c.game, c
         coalesce(s.modified_ms, 0),
         (SELECT coalesce(sum(end_s - start_s), 0) FROM segment WHERE clip_id = c.id),
         (SELECT start_s FROM segment WHERE clip_id = c.id ORDER BY position LIMIT 1),
-        j.output, j.error, j.grade, j.next_setting";
+        j.output, j.error, j.grade, j.next_setting, j.deleted_at IS NOT NULL";
 
 pub const FROM: &str =
     "FROM job j JOIN clip c ON c.id = j.clip_id LEFT JOIN source s ON s.path = c.decision_source";
@@ -70,10 +75,12 @@ pub fn job(row: &rusqlite::Row) -> rusqlite::Result<Job> {
     let status: String = row.get(1)?;
     let grade: Option<String> = row.get(12)?;
     let next_setting: Option<f64> = row.get(13)?;
+    let deleted: bool = row.get(14)?;
 
     Ok(Job {
         id: row.get(0)?,
-        can_reencode: status == "done" && grade.is_some() && next_setting.is_some(),
+        can_reencode: status == "done" && !deleted && grade.is_some() && next_setting.is_some(),
+        deleted,
         status,
         file_name: clip_name::file_name(
             &game,
@@ -133,6 +140,9 @@ pub fn get(conn: &Connection, id: i64) -> rusqlite::Result<Option<Job>> {
 // A done job's file below the library folder; an error code when the job has none.
 pub fn output_path(conn: &Connection, root: &Path, id: i64) -> Result<PathBuf, Error> {
     let job = get(conn, id)?.ok_or(Error::Invalid("job.id.unknown"))?;
+    if job.deleted {
+        return Err(Error::Invalid("job.clip.deleted"));
+    }
     let output = job.output.ok_or(Error::Invalid("job.output.missing"))?;
 
     Ok(root.join(output))
@@ -248,6 +258,9 @@ pub fn set_error(conn: &Connection, id: i64, error: &str) -> rusqlite::Result<()
 // A done job with a next setting goes to the end of the queue, to be encoded again over its file.
 pub fn reencode(conn: &Connection, id: i64) -> Result<(), Error> {
     let job = get(conn, id)?.ok_or(Error::Invalid("job.id.unknown"))?;
+    if job.deleted {
+        return Err(Error::Invalid("job.clip.deleted"));
+    }
     if job.status != "done" {
         return Err(Error::Invalid("job.status.not_done"));
     }
@@ -259,6 +272,33 @@ pub fn reencode(conn: &Connection, id: i64) -> Result<(), Error> {
         "UPDATE job SET status = 'pending', position = (SELECT max(position) + 1 FROM job) WHERE id = ?1",
         [id],
     )?;
+
+    Ok(())
+}
+
+// A done job's file is removed, then the job is marked deleted; it keeps its scores. The file goes
+// first, so a failed removal leaves the job as it was.
+pub fn delete(conn: &Connection, root: &Path, id: i64, now: &str) -> Result<(), Error> {
+    let job = get(conn, id)?.ok_or(Error::Invalid("job.id.unknown"))?;
+    if job.deleted {
+        return Err(Error::Invalid("job.clip.deleted"));
+    }
+    if matches!(job.status.as_str(), "pending" | "running") && job.output.is_some() {
+        return Err(Error::Invalid("job.reencode.active"));
+    }
+    if job.status != "done" {
+        return Err(Error::Invalid("job.status.not_done"));
+    }
+    let output = job.output.ok_or(Error::Invalid("job.output.missing"))?;
+    let file = media::below(root, &output).ok_or(Error::Invalid("job.output.outside"))?;
+    match fs::remove_file(file) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => {
+            return Err(Error::Invalid("job.file.remove"));
+        }
+        _ => {}
+    }
+
+    conn.execute("UPDATE job SET deleted_at = ?2 WHERE id = ?1", (id, now))?;
 
     Ok(())
 }
@@ -471,6 +511,145 @@ mod tests {
         assert_eq!(job.status, "done");
         assert_eq!(job.output.as_deref(), Some("out/a.mp4"));
         assert!(job.can_reencode);
+    }
+
+    // A done job `id` whose file is `out/a.mp4` in a library folder; the file exists when `made`.
+    fn done_with_file(conn: &Connection, id: i64, made: bool) -> tempfile::TempDir {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir_all(root.path().join("out")).unwrap();
+        if made {
+            fs::write(root.path().join("out/a.mp4"), b"clip").unwrap();
+        }
+        conn.execute(
+            "UPDATE job SET status = 'done', output = 'out/a.mp4', vmaf_mean = 80, grade = 'low', next_setting = 40 WHERE id = ?1",
+            [id],
+        )
+        .unwrap();
+
+        root
+    }
+
+    fn code(result: Result<(), Error>) -> &'static str {
+        match result {
+            Err(Error::Invalid(code)) => code,
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+    }
+
+    const LATER: &str = "2026-12-07T10:00:00Z";
+
+    #[test]
+    fn deleting_a_clip_removes_its_file_and_marks_the_job() {
+        let mut conn = library();
+        save(&mut conn, "a", &[(1.0, 2.0)]);
+        let id = ids(&conn)[0];
+        let root = done_with_file(&conn, id, true);
+        conn.execute_batch(&format!(
+            "INSERT INTO quality_profile (encoder, game, tier, bpp_band) VALUES ('x264', 'PEAK', 1440, 'lean');
+             INSERT INTO quality_measurement (profile_id, setting, mbps, vmaf_mean, vmaf_p1, measured_at, job_id)
+             VALUES (1, 20, 5, 90, 85, '2026-12-06T10:00:00Z', {id})"
+        ))
+        .unwrap();
+
+        delete(&conn, root.path(), id, LATER).unwrap();
+
+        assert!(!root.path().join("out/a.mp4").exists());
+        let job = get(&conn, id).unwrap().unwrap();
+        assert!(job.deleted && !job.can_reencode);
+        assert_eq!(
+            (job.status.as_str(), job.output.as_deref()),
+            ("done", Some("out/a.mp4"))
+        );
+        assert_eq!(job.grade.as_deref(), Some("low"));
+        let at: String = conn
+            .query_row("SELECT deleted_at FROM job WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(at, LATER);
+        let kept: Option<i64> = conn
+            .query_row("SELECT job_id FROM quality_measurement", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(kept, Some(id));
+        let q = queue(&conn, false, None).unwrap();
+        assert!(q.done[0].deleted);
+    }
+
+    #[test]
+    fn a_file_already_gone_still_marks_the_job_deleted() {
+        let mut conn = library();
+        save(&mut conn, "a", &[(1.0, 2.0)]);
+        let id = ids(&conn)[0];
+        let root = done_with_file(&conn, id, false);
+
+        delete(&conn, root.path(), id, LATER).unwrap();
+
+        assert!(get(&conn, id).unwrap().unwrap().deleted);
+    }
+
+    #[test]
+    fn delete_is_refused_unless_the_job_is_done_and_not_deleted() {
+        let mut conn = library();
+        save(&mut conn, "a", &[(1.0, 2.0)]);
+        let id = ids(&conn)[0];
+        let root = done_with_file(&conn, id, true);
+        let set = |status: &str, output: &str| {
+            conn.execute(
+                "UPDATE job SET status = ?2, output = nullif(?3, '') WHERE id = ?1",
+                (id, status, output),
+            )
+            .unwrap();
+        };
+        let refused = || code(delete(&conn, root.path(), id, LATER));
+
+        set("pending", "");
+        assert_eq!(refused(), "job.status.not_done");
+        set("running", "");
+        assert_eq!(refused(), "job.status.not_done");
+        set("failed", "");
+        assert_eq!(refused(), "job.status.not_done");
+        set("pending", "out/a.mp4");
+        assert_eq!(refused(), "job.reencode.active");
+        set("running", "out/a.mp4");
+        assert_eq!(refused(), "job.reencode.active");
+        assert!(root.path().join("out/a.mp4").exists());
+        assert_eq!(
+            code(delete(&conn, root.path(), id + 1, LATER)),
+            "job.id.unknown"
+        );
+
+        set("done", "out/a.mp4");
+        delete(&conn, root.path(), id, LATER).unwrap();
+        assert_eq!(refused(), "job.clip.deleted");
+    }
+
+    #[test]
+    fn a_file_outside_the_library_is_not_deleted() {
+        let mut conn = library();
+        save(&mut conn, "a", &[(1.0, 2.0)]);
+        let id = ids(&conn)[0];
+        let root = done_with_file(&conn, id, true);
+        conn.execute("UPDATE job SET output = '../out/a.mp4' WHERE id = ?1", [id])
+            .unwrap();
+
+        assert_eq!(
+            code(delete(&conn, root.path(), id, LATER)),
+            "job.output.outside"
+        );
+        assert!(!get(&conn, id).unwrap().unwrap().deleted);
+    }
+
+    #[test]
+    fn a_deleted_clip_has_no_path_to_play_and_no_re_encode() {
+        let mut conn = library();
+        save(&mut conn, "a", &[(1.0, 2.0)]);
+        let id = ids(&conn)[0];
+        let root = done_with_file(&conn, id, true);
+        delete(&conn, root.path(), id, LATER).unwrap();
+
+        let play = output_path(&conn, root.path(), id);
+        assert!(matches!(play, Err(Error::Invalid("job.clip.deleted"))));
+        assert_eq!(code(reencode(&conn, id)), "job.clip.deleted");
     }
 
     #[test]

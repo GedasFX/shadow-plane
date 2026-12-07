@@ -136,6 +136,20 @@ fn reencode(db: State<Db>, worker: State<Worker>, id: i64) -> Result<(), String>
     Ok(())
 }
 
+// A done clip's file is deleted and the job marked so; its scores stay.
+#[tauri::command]
+fn delete_clip(db: State<Db>, worker: State<Worker>, id: i64) -> Result<(), String> {
+    let conn = db.0.lock().unwrap();
+    let root = settings::get(&conn, settings::LIBRARY).map_err(|e| e.to_string())?;
+    let root = root.ok_or("No library folder chosen yet")?;
+    let now = chrono::Utc::now().to_rfc3339();
+    jobs::delete(&conn, Path::new(&root), id, &now).map_err(|e| e.to_string())?;
+    drop(conn);
+    worker.changed();
+
+    Ok(())
+}
+
 // Every finished clip, newest first. Async: it reads each file's size, which a NAS may make slow.
 #[tauri::command]
 async fn history(app: tauri::AppHandle) -> Result<Vec<history::Row>, String> {
@@ -292,6 +306,7 @@ fn main() {
             queue,
             remove_job,
             reencode,
+            delete_clip,
             history,
             pause,
             resume,
