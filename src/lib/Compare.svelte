@@ -76,9 +76,9 @@
     clip.currentTime = 0;
   }
 
-  // The frame on screen: `currentTime` only says what was asked for, `mediaTime` what is painted.
+  // The frame on screen: `mediaTime` is what is painted, even while a seek is still settling.
   function shown(mediaTime: number) {
-    if (clip.seeking || start === undefined) return;
+    if (start === undefined) return;
 
     frame = Math.max(0, clipFrame(mediaTime, fps, start));
     aimed = frame;
@@ -92,6 +92,17 @@
 
     const want = originalTime(found.pieces, found.fps, found.source_fps, frame);
     if (exact || drifted(original.currentTime, want, found.fps)) original.currentTime = want;
+  }
+
+  // A pause paints no new frame: the original goes to where playback stopped, not where it drifted to.
+  function settle() {
+    playing = false;
+    original?.pause();
+    if (start === undefined || clip.seeking) return;
+
+    frame = Math.max(0, clipFrame(clip.currentTime, fps, start));
+    aimed = frame;
+    follow(true);
   }
 
   const pause = () => {
@@ -235,11 +246,7 @@
         onloadedmetadata={sized}
         onloadeddata={probe}
         onplay={() => (playing = true)}
-        onpause={() => {
-          playing = false;
-          original?.pause();
-          follow(true);
-        }}
+        onpause={settle}
       ></video>
       {#if found && comparing}
         <!-- svelte-ignore a11y_media_has_caption -->

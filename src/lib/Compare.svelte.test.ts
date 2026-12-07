@@ -178,6 +178,36 @@ test("until the first frame is known, nothing moves, and only the load's own see
   expect(screen.getByLabelText("Time").textContent).toBe("0:00.01 / 0:08.00");
 });
 
+test("a frame painted while the seek is still settling moves the original", async () => {
+  const { videos } = await opened();
+  Object.defineProperty(videos()[0], "seeking", { value: true });
+
+  await fireEvent.click(screen.getByRole("button", { name: "Forward a frame" }));
+  await paint(videos()[0], frameAt(1));
+
+  expect(screen.getByLabelText("Time").textContent).toBe("0:00.01 / 0:08.00");
+  // Frame 1: 10.009 + 1/60 + half a frame
+  expect(videos()[1].currentTime).toBeCloseTo(10.034, 3);
+});
+
+test("pausing puts the original on the frame where playback stopped", async () => {
+  const { videos } = await opened();
+  const [clip, original] = videos();
+  const paused = vi.spyOn(original, "pause");
+
+  await fireEvent(clip, new Event("play"));
+  await paint(clip, frameAt(10));
+  // Playback went on without a paint (the drift rule let the original lag) and stopped at frame 12
+  original.currentTime = 10.1;
+  clip.currentTime = frameAt(12);
+  await fireEvent(clip, new Event("pause"));
+
+  expect(paused).toHaveBeenCalled();
+  // Frame 12: 10.009 + 12/60 + half a frame
+  expect(original.currentTime).toBeCloseTo(10.217333, 4);
+  expect(screen.getByLabelText("Time").textContent).toBe("0:00.12 / 0:08.00");
+});
+
 test("held steps go on from the frame asked for, before the picture catches up", async () => {
   const { videos } = await opened();
 

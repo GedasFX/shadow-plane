@@ -91,8 +91,8 @@ search, "All games" first, a video count per game; the button reads All games, t
 "2 games". Below, a grid of thumbnails grouped by game: the length, a green ✓ with the number of
 saved clips, or a bin icon (dimmed) for a discarded video.
 Binned videos (in `_Bin/<Game>/`) stay listed, with thumbnails, playable and clippable; nothing deletes from `_Bin`.
-A saved video's ✓ is a button of its own beside the card, with the clip count (tooltip "Its clips"); the card itself
-still opens Review. It opens a popover under it, loaded on each open and not following the queue: a line per clip
+A saved video's ✓ shows the clip count; it is a button of its own beside the card (tooltip "Its clips") only when the
+video has jobs (clips saved before the app had jobs have none: a plain badge); the card itself still opens Review. It opens a popover under it, loaded on each open and not following the queue: a line per clip
 in clip order, every job but a cancelled one: the title, the
 length, the state in its colour (the grade as a Done row; **Waiting** or **Encoding**, dim, for a job not yet
 encoded; **Failed**; **Deleted**), show in folder (only with a file). Clicking a clip's line opens History with
@@ -141,7 +141,7 @@ against the whole original ("Original kept" while the original isn't binned); th
 as on a Done row; on hover, show in folder. A deleted clip stays listed, dim and struck through,
 reading Deleted, with nothing to play.
 
-- Clicking anywhere on a row but its thumbnail and show in folder picks it (a button under the row serves the keyboard) (the selection's green) and opens a side panel; clicking it again, or a
+- The pointer stays a pointer over the whole row. Clicking anywhere on a row but its thumbnail and show in folder picks it (a button under the row serves the keyboard) (the selection's green) and opens a side panel; clicking it again, or a
   filter hiding it, closes it.
   The panel: a larger thumbnail that plays (in the viewer), title, game and time, the grade and the saving, then
   Quality (VMAF and 1% low), Band (its range and floor), Encoded (encoder and setting), Size, From
@@ -168,7 +168,7 @@ reading Deleted, with nothing to play.
 - The wipe is one picture with the clip left of a divider and the original right of it, at the same moment (clip
   frames mapped back through its pieces); dragging anywhere on the picture moves the divider. No side by side, no
   zoom. The clip is the master and plays its sound; the original, muted, follows the frame the clip has painted:
-  exact when paused, resynced past five frames of drift while playing. The original's frame is its first one at or
+  exact when paused or on pause (it goes to the frame where playback stopped), resynced past five frames of drift while playing. A frame counts as soon as it is painted, even while its seek is still settling. The original's frame is its first one at or
   after the piece's start (what the encode's cut kept), plus the frames into the piece, plus half a source frame
   (frames counted on the encode's grid, which caps at 60 fps).
 - The clip's frames are counted from its first painted frame (`mediaTime` of the frame the load's own seek to 0 paints;
