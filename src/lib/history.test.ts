@@ -31,6 +31,7 @@ const row = (id: number, extra: Partial<HistoryRow> = {}): HistoryRow => ({
   error: null,
   grade: "green",
   can_reencode: false,
+  deleted: false,
   finished_at: at(12, 7, 9).toISOString(),
   original_size: 1.1e9,
   binned: true,
@@ -174,4 +175,17 @@ test("only a clip that isn't failed and has its file can be played", () => {
   expect(canPlay(row(1))).toBe(true);
   expect(canPlay(row(1, { size: null }))).toBe(false);
   expect(canPlay(row(1, { status: "failed" }))).toBe(false);
+});
+
+test("a deleted clip is listed under All only, with no sizes, saving or play", () => {
+  const gone = row(9, { deleted: true });
+  const view = { filter: "all" as const, search: "", games: [] };
+
+  expect(ids(filterHistory([gone], view))).toEqual([9]);
+  expect(ids(filterHistory([gone], { ...view, filter: "saved" }))).toEqual([]);
+  expect(ids(filterHistory([gone], { ...view, filter: "failed" }))).toEqual([]);
+  expect(gradeOf(gone)).toMatchObject({ words: "Deleted", tone: "faint" });
+  expect(sizesText(gone)).toBe("");
+  expect(saving(gone)).toBeNull();
+  expect(canPlay(gone)).toBe(false);
 });

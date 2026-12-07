@@ -26,6 +26,7 @@ const job = (id: number, status: Job["status"] = "pending", extra: Partial<Job> 
   error: null,
   grade: null,
   can_reencode: false,
+  deleted: false,
   ...extra,
 });
 
@@ -328,4 +329,14 @@ test("encode, check and paused render the same boxes", () => {
 
   expect(sets[1]).toEqual(sets[0]);
   expect(sets[2]).toEqual(sets[0]);
+});
+
+test("a deleted clip reads Deleted in faint, with no play and no re-encode", async () => {
+  app({ done: [job(1, "done", { output: "x.mp4", grade: "low", can_reencode: true, deleted: true })] });
+  render(JobChip, { onhistory() {} });
+  await fireEvent.click(chip());
+
+  expect([...state("Deleted").classList]).toContain("faint");
+  expect((screen.getByRole("button", { name: "Play" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.queryByRole("button", { name: /^Encode again/ })).toBeNull();
 });

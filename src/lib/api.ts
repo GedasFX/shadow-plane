@@ -48,6 +48,8 @@ export type Job = {
   grade: Grade | null;
   // A done job off its band with a setting to try next.
   can_reencode: boolean;
+  // Its file was deleted; the job and its scores stay.
+  deleted: boolean;
 };
 
 // `done` holds the last 5 finished or failed, newest first.
@@ -109,6 +111,8 @@ export const resume = () => invoke<void>("resume");
 export const cancelJob = (id: number) => invoke<void>("cancel_job", { id });
 // Opens a done job's file in the default video player.
 export const play = (id: number) => invoke<void>("play", { id });
+// Deletes a done clip's file and marks its job deleted; refused while a re-encode waits or runs.
+export const deleteClip = (id: number) => invoke<void>("delete_clip", { id });
 // Every finished clip, newest first; reload on `queue-changed`.
 export const history = () => invoke<HistoryRow[]>("history");
 // Explorer, with the job's file selected.

@@ -1,7 +1,16 @@
 <script lang="ts">
   import { listen } from "@tauri-apps/api/event";
   import { onMount } from "svelte";
-  import { clipThumbUrl, type HistoryRow, history, play, QUEUE_CHANGED, reencode, showInFolder } from "./api";
+  import {
+    clipThumbUrl,
+    deleteClip,
+    type HistoryRow,
+    history,
+    play,
+    QUEUE_CHANGED,
+    reencode,
+    showInFolder,
+  } from "./api";
   import GamesFilter from "./GamesFilter.svelte";
   import {
     bandText,
@@ -28,6 +37,7 @@
   let search = $state("");
   let games = $state<string[]>([]);
   let pickedId = $state<number | null>(null);
+  let confirmingId = $state<number | null>(null);
 
   const shown = $derived(filterHistory(rows, { filter, search, games }));
   const groups = $derived(groupByDay(shown, new Date()));
@@ -155,12 +165,12 @@
           {#each group.rows as r (r.id)}
             {@const grade = gradeOf(r)}
             {@const gain = saving(r)}
-            <li class="row" class:picked={r.id === pickedId}>
+            <li class="row" class:picked={r.id === pickedId} class:gone={r.deleted}>
               <button
                 class="pick"
                 aria-label="Details: {name(r)}"
                 aria-pressed={r.id === pickedId}
-                onclick={() => (pickedId = r.id === pickedId ? null : r.id)}
+                onclick={() => ((pickedId = r.id === pickedId ? null : r.id), (confirmingId = null))}
               ></button>
               {@render shot(r, false)}
               <span class="what">
@@ -171,7 +181,7 @@
               <span class="mono" class:green={gain?.tone === "green"}>{gain?.text ?? ""}</span>
               <span class="grade {grade.tone}" title={grade.tip}>{grade.words}</span>
               <span class="acts">
-                {#if r.size !== null}
+                {#if r.size !== null && !r.deleted}
                   {@render folder(r, "small")}
                 {/if}
               </span>
@@ -225,7 +235,7 @@
         <dd class="from">{fileName(picked.key)}</dd>
       </dl>
       <span class="foot">
-        {#if picked.size !== null}
+        {#if picked.size !== null && !picked.deleted}
           {@render folder(picked, "large")}
         {/if}
         {#if grade.again}
@@ -248,6 +258,47 @@
               stroke-linejoin="round"><path d={AGAIN[0]} /><path d={AGAIN[1]} /></svg
             >
           </button>
+        {/if}
+        {#if picked.status === "done" && !picked.deleted && !picked.reencoding}
+          {@const id = picked.id}
+          <button
+            class="act large bin"
+            class:open={confirmingId === id}
+            aria-label="Delete this clip"
+            title="Delete this clip"
+            aria-expanded={confirmingId === id}
+            onclick={() => (confirmingId = confirmingId === id ? null : id)}
+          >
+            <svg
+              aria-hidden="true"
+              width="17"
+              height="17"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="var(--red-text)"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" /></svg
+            >
+          </button>
+          {#if confirmingId === id}
+            <div class="confirm" role="alertdialog" aria-label="Delete this clip">
+              <div class="ask">
+                <span class="ask-head">Delete this clip?</span>
+                <span class="note">Its file is deleted; its scores stay.</span>
+              </div>
+              <div class="buttons">
+                <button class="cancel" onclick={() => (confirmingId = null)}>Cancel</button>
+                <button
+                  class="yes"
+                  onclick={() => {
+                    confirmingId = null;
+                    run(() => deleteClip(id));
+                  }}>Delete</button
+                >
+              </div>
+            </div>
+          {/if}
         {/if}
       </span>
     </aside>
@@ -518,6 +569,22 @@
     color: var(--dim);
   }
 
+  .grade.faint {
+    color: var(--faint);
+  }
+
+  .row.gone {
+    color: var(--dim);
+  }
+
+  .row.gone .name {
+    text-decoration: line-through;
+  }
+
+  .row.gone .shot {
+    opacity: 0.5;
+  }
+
   .acts {
     display: flex;
     justify-content: flex-end;
@@ -550,6 +617,60 @@
 
   .redo {
     color: var(--amber);
+  }
+
+  .bin {
+    margin-left: auto;
+  }
+
+  .confirm {
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + 8px);
+    z-index: 8;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    width: 248px;
+    padding: 14px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--raised);
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+  }
+
+  .ask {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .ask-head {
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  .buttons {
+    display: flex;
+    gap: 8px;
+    justify-content: flex-end;
+  }
+
+  .cancel,
+  .yes {
+    padding: 8px 12px;
+    border-radius: 6px;
+    font-size: 13px;
+  }
+
+  .cancel {
+    background: var(--raised-2);
+  }
+
+  .yes {
+    background: var(--red);
+    color: #1a0507;
+    font-weight: 700;
   }
 
   aside {
@@ -600,6 +721,7 @@
   }
 
   .foot {
+    position: relative;
     display: flex;
     gap: 6px;
     margin-top: auto;

@@ -72,10 +72,11 @@ export function nowText(queue: Queue, progress: JobProgress | null) {
   return left && (p === "encode" || p === "check") ? `${NAMES[p]} · ${left} left` : NAMES[p];
 }
 
-export type Tone = "ok" | "amber" | "blue" | "fail" | "dim";
+export type Tone = "ok" | "amber" | "blue" | "fail" | "dim" | "faint";
 
 // The Done row's state slot: its words, colour, tooltip, and the re-encode icon's tooltip when the clip can go again.
 export function doneState(job: Job): { words: string; tone: Tone; tip: string; again: string | null } {
+  if (job.deleted) return { words: "Deleted", tone: "faint", tip: "Its file was deleted", again: null };
   if (job.status === "failed") return { words: "Failed", tone: "fail", tip: job.error ?? "", again: null };
   if (job.grade === "low") {
     const best = "Already at the best setting";

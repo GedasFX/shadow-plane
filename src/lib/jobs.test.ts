@@ -25,6 +25,7 @@ const job = (id: number, status: Job["status"] = "pending"): Job => ({
   error: null,
   grade: null,
   can_reencode: false,
+  deleted: false,
 });
 
 const queue = (q: Partial<Queue> = {}): Queue => ({
@@ -150,4 +151,13 @@ test("only a pending job with its file is encoding again, and its grade says whi
   expect(encodingAgain({ ...job(1), output, grade: "high" })).toBe("Encoding again, smaller");
   expect(encodingAgain({ ...job(1, "running"), output, grade: "low" })).toBe("Encoding again at higher quality");
   expect(encodingAgain({ ...job(1, "done"), output })).toBeNull();
+});
+
+test("a deleted clip reads Deleted in faint, whatever its grade, with no way to go again", () => {
+  expect(doneState(done({ grade: "low", can_reencode: true, deleted: true }))).toEqual({
+    words: "Deleted",
+    tone: "faint",
+    tip: "Its file was deleted",
+    again: null,
+  });
 });

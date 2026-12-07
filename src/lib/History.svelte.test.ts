@@ -31,6 +31,7 @@ const row = (id: number, extra: Partial<HistoryRow> = {}): HistoryRow => ({
   error: null,
   grade: "green",
   can_reencode: false,
+  deleted: false,
   finished_at: today(1, 5),
   original_size: 1.1e9,
   binned: true,
@@ -85,6 +86,8 @@ function app(list: () => HistoryRow[] = () => rows) {
 
   return calls;
 }
+
+const gone = row(6, { title: "Binned it", deleted: true, size: null, finished_at: yesterday() });
 
 const titles = () => screen.getAllByRole("button", { name: /^Details: / }).map((b) => b.getAttribute("aria-label"));
 const pick = async (title: string) => fireEvent.click(await screen.findByRole("button", { name: `Details: ${title}` }));
@@ -257,4 +260,70 @@ test("a failed command shows its error", async () => {
 
   expect(await screen.findByText(/No library folder chosen yet/)).toBeTruthy();
   log.mockRestore();
+});
+
+test("a deleted row is dim and struck through, reads Deleted and has nothing to play or show", async () => {
+  app(() => [gone]);
+  render(History);
+  const li = (await screen.findByRole("button", { name: "Details: Binned it" })).closest("li") as HTMLElement;
+
+  expect(li.classList.contains("gone")).toBe(true);
+  expect(within(li).getByText("Deleted")).toBeTruthy();
+  expect(within(li).queryByText("File not found")).toBeNull();
+  expect(within(li).queryByRole("button", { name: "Show in folder" })).toBeNull();
+  expect((within(li).getByRole("button", { name: /^Play|No file/ }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+test("a deleted clip's panel keeps its details and has no actions", async () => {
+  app(() => [gone]);
+  render(History);
+
+  await pick("Binned it");
+  const panel = screen.getByRole("complementary", { name: "Binned it" });
+
+  expect(within(panel).getByText("VMAF 90.4 · 1% 80.2")).toBeTruthy();
+  expect(within(panel).getByText("Deleted")).toBeTruthy();
+  expect(within(panel).queryByRole("button", { name: "Delete this clip" })).toBeNull();
+  expect(within(panel).queryByRole("button", { name: "Show in folder" })).toBeNull();
+});
+
+test("a deleted clip is under All only", async () => {
+  app(() => [...rows, gone]);
+  render(History);
+  await screen.findByRole("button", { name: "Details: Binned it" });
+
+  await fireEvent.click(screen.getByRole("button", { name: "Saved" }));
+  expect(titles()).not.toContain("Details: Binned it");
+  await fireEvent.click(screen.getByRole("button", { name: "Failed" }));
+  expect(titles()).toEqual(["Details: Its Charizard"]);
+});
+
+test("delete asks first; Cancel closes it with nothing called, Delete calls the command", async () => {
+  const calls = app();
+  render(History);
+  await pick("Photo finish");
+  const panel = screen.getByRole("complementary", { name: "Photo finish" });
+
+  await fireEvent.click(within(panel).getByRole("button", { name: "Delete this clip" }));
+  const ask = within(panel).getByRole("alertdialog", { name: "Delete this clip" });
+  expect(within(ask).getByText("Delete this clip?")).toBeTruthy();
+  expect(within(ask).getByText("Its file is deleted; its scores stay.")).toBeTruthy();
+  await fireEvent.click(within(ask).getByRole("button", { name: "Cancel" }));
+  expect(within(panel).queryByRole("alertdialog")).toBeNull();
+  expect(calls.map(([cmd]) => cmd)).toEqual(["history"]);
+
+  await fireEvent.click(within(panel).getByRole("button", { name: "Delete this clip" }));
+  await fireEvent.click(within(panel).getByRole("button", { name: "Delete" }));
+
+  expect(within(panel).queryByRole("alertdialog")).toBeNull();
+  expect(calls.at(-1)).toEqual(["delete_clip", { id: 1 }]);
+});
+
+test("a failed clip's panel has no delete", async () => {
+  app();
+  render(History);
+
+  await pick("Its Charizard");
+
+  expect(screen.queryByRole("button", { name: "Delete this clip" })).toBeNull();
 });

@@ -214,12 +214,12 @@
           <ul>
             {#each q.done as job (job.id)}
               {@const state = doneState(job)}
-              <li class="row">
+              <li class="row" class:gone={job.deleted}>
                 <button
                   class="play"
                   aria-label="Play"
                   title="Play"
-                  disabled={!job.output}
+                  disabled={!job.output || job.deleted}
                   onclick={() => run(() => play(job.id))}
                 >
                   <svg aria-hidden="true" width="10" height="10" viewBox="0 0 24 24" fill="currentColor"
@@ -438,6 +438,10 @@
     border-radius: 6px;
   }
 
+  .row.gone .name {
+    color: var(--dim);
+  }
+
   .row:hover {
     background: var(--raised-2);
   }
@@ -506,6 +510,10 @@
 
   .state.dim {
     color: var(--dim);
+  }
+
+  .state.faint {
+    color: var(--faint);
   }
 
   .redo {

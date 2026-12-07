@@ -14,14 +14,16 @@ export type HistoryView = { filter: HistoryFilter; search: string; games: string
 
 const failed = (row: HistoryRow) => row.status === "failed";
 
+// Saved takes every clip that is neither failed nor deleted; All lists the deleted too.
+const inFilter = (row: HistoryRow, filter: HistoryFilter) =>
+  filter === "all" || (filter === "failed" ? failed(row) : !failed(row) && !row.deleted);
+
 // The status filter and the search, without the games filter: the games popover counts with these.
 function matching(rows: HistoryRow[], filter: HistoryFilter, search: string) {
   const needle = search.trim().toLowerCase();
 
   return rows.filter(
-    (r) =>
-      (filter === "all" || failed(r) === (filter === "failed")) &&
-      (r.title.toLowerCase().includes(needle) || r.game.toLowerCase().includes(needle)),
+    (r) => inFilter(r, filter) && (r.title.toLowerCase().includes(needle) || r.game.toLowerCase().includes(needle)),
   );
 }
 
@@ -72,9 +74,9 @@ export function clockTime(finished: string) {
 
 export const whenText = (finished: string, now: Date) => `${dayLabel(finished, now)} ${clockTime(finished)}`;
 
-// A failed clip has none; one whose file is gone says so.
+// A failed or deleted clip has none; one whose file is gone says so.
 export function sizesText(row: HistoryRow) {
-  if (failed(row)) return "";
+  if (failed(row) || row.deleted) return "";
   if (row.size === null) return "File not found";
 
   return row.original_size === null
@@ -84,7 +86,7 @@ export function sizesText(row: HistoryRow) {
 
 // Against the whole original, which counts as saved only once it is binned.
 export function saving(row: HistoryRow): { text: string; tone: "green" | "dim" } | null {
-  if (failed(row) || row.size === null || row.original_size === null) return null;
+  if (failed(row) || row.deleted || row.size === null || row.original_size === null) return null;
   if (!row.binned) return { text: "Original kept", tone: "dim" };
   const percent = Math.round((1 - row.size / row.original_size) * 100);
 
@@ -124,4 +126,4 @@ export function scoresText(row: HistoryRow) {
 
 export const bandText = (band: Band) => `${band.lo}–${band.hi} · floor ${band.p1_floor}`;
 
-export const canPlay = (row: HistoryRow) => !failed(row) && row.size !== null;
+export const canPlay = (row: HistoryRow) => !failed(row) && !row.deleted && row.size !== null;
