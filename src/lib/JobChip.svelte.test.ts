@@ -24,6 +24,8 @@ const job = (id: number, status: Job["status"] = "pending", extra: Partial<Job> 
   kept_s: 75,
   output: null,
   error: null,
+  grade: null,
+  can_reencode: false,
   ...extra,
 });
 

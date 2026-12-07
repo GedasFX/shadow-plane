@@ -179,6 +179,7 @@ pub fn source(conn: &Connection, key: &str) -> rusqlite::Result<Option<Probe>> {
 }
 
 // `status` is done, failed or cancelled.
+// A re-encode that ends with no output keeps its old file.
 pub fn finish(
     conn: &Connection,
     id: i64,
@@ -188,13 +189,13 @@ pub fn finish(
     now: &str,
 ) -> rusqlite::Result<()> {
     conn.execute(
-        "UPDATE job SET status = ?2, output = ?3, error = ?4, finished_at = ?5 WHERE id = ?1",
+        "UPDATE job SET status = ?2, output = coalesce(?3, output), error = ?4, finished_at = ?5 WHERE id = ?1",
         (id, status, output, error, now),
     )?;
     Ok(())
 }
 
-// What the encode is made with; set as it starts.
+// What the finished encode was made with.
 pub fn set_encode(conn: &Connection, id: i64, encoder: &str, setting: f64) -> rusqlite::Result<()> {
     conn.execute(
         "UPDATE job SET encoder = ?2, setting = ?3 WHERE id = ?1",
@@ -218,8 +219,41 @@ pub fn set_scores(
     Ok(())
 }
 
+// A finished encode that has no scores; a re-encode's old ones no longer describe its file.
+pub fn clear_scores(conn: &Connection, id: i64) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE job SET vmaf_mean = NULL, vmaf_p1 = NULL, grade = NULL, next_setting = NULL WHERE id = ?1",
+        [id],
+    )?;
+    Ok(())
+}
+
+// A re-encode that didn't finish: its old file and scores stand.
+pub fn back_to_done(conn: &Connection, id: i64) -> rusqlite::Result<()> {
+    conn.execute("UPDATE job SET status = 'done' WHERE id = ?1", [id])?;
+    Ok(())
+}
+
 pub fn set_error(conn: &Connection, id: i64, error: &str) -> rusqlite::Result<()> {
     conn.execute("UPDATE job SET error = ?2 WHERE id = ?1", (id, error))?;
+    Ok(())
+}
+
+// A done job with a next setting goes to the end of the queue, to be encoded again over its file.
+pub fn reencode(conn: &Connection, id: i64) -> Result<(), Error> {
+    let job = get(conn, id)?.ok_or(Error::Invalid("job.id.unknown"))?;
+    if job.status != "done" {
+        return Err(Error::Invalid("job.status.not_done"));
+    }
+    if job.next_setting.is_none() {
+        return Err(Error::Invalid("job.next_setting.none"));
+    }
+
+    conn.execute(
+        "UPDATE job SET status = 'pending', position = (SELECT max(position) + 1 FROM job) WHERE id = ?1",
+        [id],
+    )?;
+
     Ok(())
 }
 
@@ -251,9 +285,11 @@ pub fn all_done(conn: &Connection, key: &str) -> rusqlite::Result<bool> {
     )
 }
 
+// A pending job is cancelled; a pending re-encode, which has its file, is done again.
 pub fn remove(conn: &Connection, id: i64) -> Result<(), Error> {
     let changed = conn.execute(
-        "UPDATE job SET status = 'cancelled' WHERE id = ?1 AND status = 'pending'",
+        "UPDATE job SET status = CASE WHEN output IS NULL THEN 'cancelled' ELSE 'done' END
+         WHERE id = ?1 AND status = 'pending'",
         [id],
     )?;
     if changed == 0 {
@@ -365,6 +401,70 @@ mod tests {
                 other => panic!("expected a refusal, got {other:?}"),
             }
         }
+    }
+
+    #[test]
+    fn a_done_job_with_a_next_setting_goes_to_the_end_of_the_queue_as_pending() {
+        let mut conn = library();
+        save(&mut conn, "a", &[(1.0, 2.0)]);
+        save(&mut conn, "b", &[(1.0, 2.0)]);
+        let [a, b] = ids(&conn)[..] else { panic!() };
+        conn.execute(
+            "UPDATE job SET status = 'done', output = 'out/a.mp4', vmaf_mean = 80, grade = 'low', next_setting = 40 WHERE id = ?1",
+            [a],
+        )
+        .unwrap();
+        assert!(get(&conn, a).unwrap().unwrap().can_reencode);
+
+        reencode(&conn, a).unwrap();
+
+        assert_eq!(ids(&conn), [b, a]);
+        let job = get(&conn, a).unwrap().unwrap();
+        assert_eq!(job.output.as_deref(), Some("out/a.mp4"));
+        assert_eq!(job.grade.as_deref(), Some("low"));
+        assert!(!job.can_reencode);
+    }
+
+    #[test]
+    fn a_re_encode_is_refused_unless_the_job_is_done_with_a_next_setting() {
+        let mut conn = library();
+        save(&mut conn, "a", &[(1.0, 2.0)]);
+        let id = ids(&conn)[0];
+        let refused = |conn: &Connection| match reencode(conn, id) {
+            Err(Error::Invalid(code)) => code,
+            other => panic!("expected a refusal, got {other:?}"),
+        };
+        assert_eq!(refused(&conn), "job.status.not_done");
+
+        conn.execute(
+            "UPDATE job SET status = 'done', grade = 'green' WHERE id = ?1",
+            [id],
+        )
+        .unwrap();
+        assert_eq!(refused(&conn), "job.next_setting.none");
+        assert!(matches!(
+            reencode(&conn, id + 1),
+            Err(Error::Invalid("job.id.unknown"))
+        ));
+    }
+
+    #[test]
+    fn removing_a_pending_re_encode_makes_it_done_again() {
+        let mut conn = library();
+        save(&mut conn, "a", &[(1.0, 2.0)]);
+        let id = ids(&conn)[0];
+        conn.execute(
+            "UPDATE job SET status = 'pending', output = 'out/a.mp4', grade = 'low', next_setting = 40 WHERE id = ?1",
+            [id],
+        )
+        .unwrap();
+
+        remove(&conn, id).unwrap();
+
+        let job = get(&conn, id).unwrap().unwrap();
+        assert_eq!(job.status, "done");
+        assert_eq!(job.output.as_deref(), Some("out/a.mp4"));
+        assert!(job.can_reencode);
     }
 
     #[test]

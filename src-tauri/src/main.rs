@@ -126,6 +126,15 @@ fn remove_job(db: State<Db>, worker: State<Worker>, id: i64) -> Result<(), Strin
     Ok(())
 }
 
+// A done clip off its band goes to the end of the queue to be encoded again.
+#[tauri::command]
+fn reencode(db: State<Db>, worker: State<Worker>, id: i64) -> Result<(), String> {
+    jobs::reencode(&db.0.lock().unwrap(), id).map_err(|e| e.to_string())?;
+    worker.changed();
+
+    Ok(())
+}
+
 #[tauri::command]
 fn pause(worker: State<Worker>) -> Result<(), String> {
     worker.pause()
@@ -243,6 +252,7 @@ fn main() {
             discard,
             queue,
             remove_job,
+            reencode,
             pause,
             resume,
             cancel_job,

@@ -12,6 +12,8 @@ const job = (id: number, status: Job["status"] = "pending"): Job => ({
   kept_s: 60,
   output: null,
   error: null,
+  grade: null,
+  can_reencode: false,
 });
 
 const queue = (q: Partial<Queue> = {}): Queue => ({ running: null, pending: [], done: [], paused: false, ...q });

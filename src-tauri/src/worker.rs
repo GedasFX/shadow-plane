@@ -236,6 +236,23 @@ struct Plan {
     setting: f64,
 }
 
+// A measured encode's scores, how they grade, and the setting to try next.
+struct Scored {
+    mean: f64,
+    p1: f64,
+    grade: quality::Grade,
+    next: Option<f64>,
+}
+
+// What a finished encode puts on its job, all at once: the file, how it was made, and its scores
+// (none when they couldn't be measured).
+struct Made {
+    output: String,
+    encoder: &'static str,
+    setting: f64,
+    scored: Option<Scored>,
+}
+
 fn log_name(id: i64) -> String {
     format!("{id}.vmaf.json")
 }
@@ -403,24 +420,23 @@ impl Worker {
     fn work(&self, id: i64, root: &Path) {
         self.announce();
         let staged = self.shared.stage.join(format!("{id}.mp4"));
+        let again = self.has_output(id);
         let outcome = self.encode(id, root, &staged);
         let _ = fs::remove_file(&staged);
         let _ = fs::remove_file(self.shared.stage.join(log_name(id)));
 
         let now = chrono::Utc::now().to_rfc3339();
-        let (status, output, error) = match &outcome {
-            Ok(output) => ("done", Some(output.as_str()), None),
-            Err(Stop::Cancelled) => ("cancelled", None, None),
-            Err(Stop::Failed(error)) => ("failed", None, Some(error.as_str())),
+        let finished = {
+            let db = self.shared.db.lock().unwrap();
+            match &outcome {
+                Ok(made) => Self::done(&db, id, made, &now),
+                Err(Stop::Cancelled) if again => jobs::back_to_done(&db, id),
+                Err(Stop::Cancelled) => jobs::finish(&db, id, "cancelled", None, None, &now),
+                Err(Stop::Failed(error)) => {
+                    jobs::finish(&db, id, "failed", None, Some(error), &now)
+                }
+            }
         };
-        let finished = jobs::finish(
-            &self.shared.db.lock().unwrap(),
-            id,
-            status,
-            output,
-            error,
-            &now,
-        );
         self.shared.state.lock().unwrap().active = None;
         self.announce();
 
@@ -428,6 +444,26 @@ impl Worker {
             self.bin_if_all_done(id, root);
         }
         self.wake();
+    }
+
+    // The job is done, with the file and everything that describes it, in one transaction.
+    fn done(conn: &Connection, id: i64, made: &Made, now: &str) -> rusqlite::Result<()> {
+        let tx = conn.unchecked_transaction()?;
+        jobs::finish(&tx, id, "done", Some(&made.output), None, now)?;
+        jobs::set_encode(&tx, id, made.encoder, made.setting)?;
+        match &made.scored {
+            Some(s) => jobs::set_scores(&tx, id, (s.mean, s.p1), s.grade, s.next)?,
+            None => jobs::clear_scores(&tx, id)?,
+        }
+
+        tx.commit()
+    }
+
+    // A re-encode: the job already has a file.
+    fn has_output(&self, id: i64) -> bool {
+        let job = jobs::get(&self.shared.db.lock().unwrap(), id);
+
+        job.ok().flatten().is_some_and(|j| j.output.is_some())
     }
 
     // The original goes to _Bin once every clip of its video is made.
@@ -449,7 +485,7 @@ impl Worker {
         self.announce();
     }
 
-    fn encode(&self, id: i64, root: &Path, staged: &Path) -> Result<String, Stop> {
+    fn encode(&self, id: i64, root: &Path, staged: &Path) -> Result<Made, Stop> {
         let (job, source, pieces) = {
             let db = self.shared.db.lock().unwrap();
             let job = jobs::get(&db, id)
@@ -477,7 +513,7 @@ impl Worker {
             audio_tracks: streams.audio_tracks,
             colour: streams.colour,
         };
-        let plan = self.predict(&job, &source)?;
+        let plan = self.plan(&job, &source)?;
         let args = encode_args::args(&input, &pieces, plan.setting as u32, staged);
 
         self.run(id, Phase::Encode, &args, kept_s, (0.0, 1.0))?;
@@ -496,26 +532,41 @@ impl Worker {
         }
         self.not_cancelled()?;
 
-        self.measure(&input, &pieces, staged, &plan, &job)?;
+        let scored = self.measure(&input, &pieces, staged, &plan, &job)?;
 
-        publish(root, staged, &job.game, &job.file_name).map_err(failed)
+        let output = match &job.output {
+            Some(old) => replace(root, staged, old),
+            None => publish(root, staged, &job.game, &job.file_name),
+        };
+
+        Ok(Made {
+            output: output.map_err(failed)?,
+            encoder: plan.key.encoder,
+            setting: plan.setting,
+            scored,
+        })
     }
 
-    // The job's profile and quality setting from the measurements of clips like it; the job records it.
-    fn predict(&self, job: &jobs::Job, source: &Probe) -> Result<Plan, Stop> {
+    // The job's profile and quality setting. A re-encode takes the setting its last
+    // measurement asked for, a first encode the one predicted from the measurements of clips like it.
+    fn plan(&self, job: &jobs::Job, source: &Probe) -> Result<Plan, Stop> {
         let db = self.shared.db.lock().unwrap();
         let (_, height) = encode_args::output_size(source.width, source.height);
         let key = quality::key(quality::SVT_AV1, &job.game, height, source);
-        let points = quality::points(&db, &key).map_err(failed)?;
-        let band = quality::band(&db, &job.key, &job.game).map_err(failed)?;
-        let setting = quality::predict(&points, band, key.bpp_band).setting;
-        jobs::set_encode(&db, job.id, key.encoder, setting).map_err(failed)?;
-
+        let setting = match job.next_setting.filter(|_| job.output.is_some()) {
+            Some(next) => next,
+            None => {
+                let points = quality::points(&db, &key).map_err(failed)?;
+                let band = quality::band(&db, &job.key, &job.game).map_err(failed)?;
+                quality::predict(&points, band, key.bpp_band).setting
+            }
+        };
         Ok(Plan { key, setting })
     }
 
-    // Scores the output against its source and records the result. The decode check proved the file, so
-    // a failed or suspect measurement leaves the scores empty and the clip still goes out.
+    // Scores the output against its source and records the measurement, which stands whatever becomes of
+    // the file. The decode check proved the file, so a failed or suspect measurement is None and the clip
+    // still goes out.
     fn measure(
         &self,
         input: &Source,
@@ -523,13 +574,13 @@ impl Worker {
         staged: &Path,
         plan: &Plan,
         job: &jobs::Job,
-    ) -> Result<(), Stop> {
+    ) -> Result<Option<Scored>, Stop> {
         let id = job.id;
         let args = vmaf::args(input, pieces, staged, &log_name(id));
         let span = (DECODE_SHARE, 1.0);
         match self.run(id, Phase::Check, &args, kept_s(pieces), span) {
             Err(Stop::Cancelled) => return Err(Stop::Cancelled),
-            Err(Stop::Failed(_)) => return Ok(()),
+            Err(Stop::Failed(_)) => return Ok(None),
             Ok(_) => {}
         }
 
@@ -538,10 +589,10 @@ impl Worker {
             .and_then(|json| vmaf::parse(&json));
         let facts = self.shared.tools.facts(staged);
         let (Some(scores), Ok(facts)) = (scores, facts) else {
-            return Ok(());
+            return Ok(None);
         };
         if vmaf::suspect(&scores, facts.frames) {
-            return Ok(());
+            return Ok(None);
         }
 
         let point = quality::Point {
@@ -552,12 +603,15 @@ impl Worker {
         let mbps = (facts.video_bps as f64 / 1e6 * 1000.0).round() / 1000.0;
         let now = chrono::Utc::now().to_rfc3339();
         let db = self.shared.db.lock().unwrap();
-        let tx = db.unchecked_transaction().map_err(failed)?;
-        quality::record(&tx, &plan.key, id, mbps, &point, &now).map_err(failed)?;
-        let (grade, next) = Self::grade(&tx, job, plan, &point).map_err(failed)?;
-        jobs::set_scores(&tx, id, (scores.mean, scores.p1), grade, next).map_err(failed)?;
+        quality::record(&db, &plan.key, id, mbps, &point, &now).map_err(failed)?;
+        let (grade, next) = Self::grade(&db, job, plan, &point).map_err(failed)?;
 
-        tx.commit().map_err(failed)
+        Ok(Some(Scored {
+            mean: scores.mean,
+            p1: scores.p1,
+            grade,
+            next,
+        }))
     }
 
     // The point's grade against the job's band, and the setting to try next: by the profile's slopes,
@@ -711,6 +765,29 @@ fn publish(root: &Path, staged: &Path, game: &str, file_name: &str) -> io::Resul
     unreachable!("the loop returns")
 }
 
+// A re-encode's file takes the old one's place: copied in beside it under a temporary name, compared,
+// then renamed over it (Windows replaces the file in one step, so a good file is always there). With
+// the old gone it just lands. A failed rename leaves the old file and removes the temporary.
+fn replace(root: &Path, staged: &Path, output: &str) -> io::Result<String> {
+    let target = root.join(output);
+    let mut name = target
+        .file_name()
+        .expect("an output names a file")
+        .to_owned();
+    name.push(".tmp");
+    let temporary = target.with_file_name(name);
+    fs::create_dir_all(target.parent().expect("an output is in a folder"))?;
+    let _ = fs::remove_file(&temporary);
+
+    files::copy_verified(staged, &temporary)?;
+    if let Err(e) = fs::rename(&temporary, &target) {
+        let _ = fs::remove_file(&temporary);
+        return Err(e);
+    }
+
+    Ok(output.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -726,6 +803,8 @@ mod tests {
     struct Fake {
         // Hold every encode until it is killed or released.
         hold: AtomicBool,
+        // Hold only the check passes.
+        hold_check: AtomicBool,
         release: AtomicBool,
         fail_encode: AtomicBool,
         bad_decode: AtomicBool,
@@ -806,7 +885,8 @@ mod tests {
             let killed = Arc::new(FakeControl(fake.clone(), AtomicBool::new(false)));
             let control = killed.clone();
             let wait = move || {
-                while fake.hold.load(Ordering::SeqCst)
+                while (fake.hold.load(Ordering::SeqCst)
+                    || checking && fake.hold_check.load(Ordering::SeqCst))
                     && !fake.release.load(Ordering::SeqCst)
                     && !killed.1.load(Ordering::SeqCst)
                 {
@@ -1146,6 +1226,205 @@ mod tests {
 
         assert_eq!(grade_of(&s, id), (None, None));
         assert!(!s.job(id).can_reencode);
+    }
+
+    impl Setup {
+        // The job's file, which the test then marks as the old one.
+        fn old_output(&self, id: i64) -> PathBuf {
+            let output = self.job(id).output.unwrap();
+            let file = self.root.path().join(output);
+            fs::write(&file, "old").unwrap();
+
+            file
+        }
+
+        fn again(&self, id: i64) {
+            jobs::reencode(&self.db.lock().unwrap(), id).unwrap();
+        }
+    }
+
+    // A clip encoded and measured low (87 against the default band's 89 to 92): it asks for setting 42.
+    fn done_low(s: &Setup) -> (i64, PathBuf) {
+        *s.fake.vmaf_log.lock().unwrap() = Some(log(120, 87.0));
+        let id = s.save(PEAK, "a");
+        s.worker.run_next();
+        let old = s.old_output(id);
+
+        (id, old)
+    }
+
+    #[test]
+    fn a_re_encode_encodes_at_the_next_setting_and_replaces_the_file_at_its_path() {
+        let s = setup();
+        let (id, old) = done_low(&s);
+        let name = s.processed();
+        *s.fake.vmaf_log.lock().unwrap() = Some(log(120, 90.0));
+        s.again(id);
+
+        s.worker.run_next();
+
+        assert_eq!(s.fake.settings.lock().unwrap().as_slice(), ["52", "42"]);
+        assert_eq!(recorded(&s, id), (Some("svt-av1".to_string()), Some(42.0)));
+        assert_eq!(s.status(id), "done");
+        assert_eq!(fs::read_to_string(&old).unwrap(), "encoded");
+        assert_eq!(s.processed(), name);
+        assert_eq!(grade_of(&s, id), (Some("green".to_string()), None));
+        assert_eq!(scores(&s, id), (Some(90.0), Some(90.0)));
+        assert_eq!(measurements(&s).len(), 2);
+        assert!(s.staged().is_empty());
+    }
+
+    #[test]
+    fn a_re_encode_whose_old_file_is_gone_lands_at_its_path_as_a_new_file() {
+        let s = setup();
+        let (id, old) = done_low(&s);
+        fs::remove_file(&old).unwrap();
+        s.again(id);
+
+        s.worker.run_next();
+
+        assert_eq!(fs::read_to_string(&old).unwrap(), "encoded");
+        assert_eq!(s.processed().len(), 1);
+    }
+
+    #[test]
+    fn a_re_encode_goes_to_the_end_of_the_queue() {
+        let s = setup();
+        let (id, _) = done_low(&s);
+        let waiting = s.save(OTHER, "b");
+
+        s.again(id);
+
+        assert!(s.worker.run_next());
+        assert_eq!(s.status(waiting), "done");
+        assert_eq!(s.status(id), "pending");
+    }
+
+    #[test]
+    fn a_re_encode_taken_out_of_the_queue_is_done_again_with_its_old_file() {
+        let s = setup();
+        let (id, old) = done_low(&s);
+        s.again(id);
+
+        s.worker.cancel(id).unwrap();
+
+        assert_eq!(s.status(id), "done");
+        assert_eq!(fs::read_to_string(&old).unwrap(), "old");
+        assert_eq!(grade_of(&s, id), (Some("low".to_string()), Some(42.0)));
+        assert!(!s.worker.run_next());
+    }
+
+    #[test]
+    fn a_cancelled_re_encode_is_done_again_with_its_old_file_and_scores() {
+        let s = setup();
+        let (id, old) = done_low(&s);
+        let finished = s.job(id);
+        s.again(id);
+        s.fake.hold.store(true, Ordering::SeqCst);
+        s.worker.spawn();
+        s.worker.wake();
+        until(|| s.status(id) == "running" && s.fake.live.load(Ordering::SeqCst) == 1);
+
+        s.worker.cancel(id).unwrap();
+
+        until(|| s.status(id) == "done");
+        assert_eq!(fs::read_to_string(&old).unwrap(), "old");
+        assert_eq!(scores(&s, id), (Some(87.0), Some(87.0)));
+        assert_eq!(s.job(id).output, finished.output);
+        assert!(s.job(id).can_reencode && s.staged().is_empty());
+    }
+
+    #[test]
+    fn a_re_encode_cancelled_during_its_check_leaves_the_setting_and_scores_as_they_were() {
+        let s = setup();
+        let (id, _) = done_low(&s);
+        s.again(id);
+        s.fake.hold_check.store(true, Ordering::SeqCst);
+        s.worker.spawn();
+        s.worker.wake();
+        until(|| {
+            s.fake.settings.lock().unwrap().len() == 2 && s.fake.live.load(Ordering::SeqCst) == 1
+        });
+
+        s.worker.cancel(id).unwrap();
+
+        until(|| s.status(id) == "done");
+        assert_eq!(recorded(&s, id), (Some("svt-av1".to_string()), Some(52.0)));
+        assert_eq!(scores(&s, id), (Some(87.0), Some(87.0)));
+        assert_eq!(grade_of(&s, id), (Some("low".to_string()), Some(42.0)));
+    }
+
+    #[test]
+    fn a_failed_re_encode_is_failed_and_its_old_file_stays_its_output() {
+        let s = setup();
+        let (id, old) = done_low(&s);
+        let output = s.job(id).output;
+        s.fake.fail_encode.store(true, Ordering::SeqCst);
+        s.again(id);
+
+        s.worker.run_next();
+
+        let job = s.job(id);
+        assert_eq!(job.status, "failed");
+        assert_eq!(job.error.as_deref(), Some("ffmpeg failed: bad input"));
+        assert_eq!(job.output, output);
+        assert_eq!(fs::read_to_string(&old).unwrap(), "old");
+    }
+
+    #[test]
+    fn a_re_encode_that_cannot_take_the_old_files_place_fails_and_leaves_no_temporary() {
+        let s = setup();
+        let (id, old) = done_low(&s);
+        // A folder where the file was: nothing can be renamed over it.
+        fs::remove_file(&old).unwrap();
+        fs::create_dir(&old).unwrap();
+        fs::write(old.join("keep"), "x").unwrap();
+        s.again(id);
+
+        s.worker.run_next();
+
+        assert_eq!(s.status(id), "failed");
+        assert!(old.join("keep").exists());
+        assert_eq!(s.processed(), [old.file_name().unwrap().to_string_lossy()]);
+    }
+
+    #[test]
+    fn a_re_encode_with_no_measurement_clears_the_old_scores_it_replaced() {
+        let s = setup();
+        let (id, old) = done_low(&s);
+        s.fake.fail_vmaf.store(true, Ordering::SeqCst);
+        s.again(id);
+
+        s.worker.run_next();
+
+        assert_eq!(fs::read_to_string(&old).unwrap(), "encoded");
+        assert_eq!(scores(&s, id), (None, None));
+        assert_eq!(grade_of(&s, id), (None, None));
+        assert!(!s.job(id).can_reencode);
+    }
+
+    #[test]
+    fn a_re_encode_leaves_the_original_in_bin_where_it_is() {
+        let s = setup();
+        let (id, _) = done_low(&s);
+        assert!(s.in_bin(PEAK));
+        s.again(id);
+
+        s.worker.run_next();
+
+        assert!(s.in_bin(PEAK) && !s.root.path().join(PEAK).exists());
+        assert_eq!(s.job(id).error, None);
+    }
+
+    #[test]
+    fn a_re_encode_still_low_steps_on_from_its_own_setting() {
+        let s = setup();
+        let (id, _) = done_low(&s);
+        // 87 at 52 and at 42 is a flat fit, so lean's slopes stay: 42 - 10.
+        s.again(id);
+        s.worker.run_next();
+
+        assert_eq!(grade_of(&s, id), (Some("low".to_string()), Some(32.0)));
     }
 
     #[test]

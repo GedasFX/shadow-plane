@@ -66,6 +66,13 @@ placeholder holds its place in the header).
   to try next: low steps down by the larger of what the mean and the 1% low need, high up by what the
   mean allows, 1 to 14 steps within 20 to 58 by the profile's fitted slopes (the bpp band's defaults
   without a fit); none at a range end or on a setting the job already measured.
+- A done clip off its band can be encoded again, one click, never on its own: its job goes to the end of
+  the queue and encodes at its next setting (no prediction); once checked and measured the new file
+  replaces the old at the same path (copied in beside it, compared, renamed over it; with the old gone it
+  lands there as a new file). A job's encoder, setting, scores, grade and next setting describe its file:
+  they are written together when the job is done, with none when it couldn't be measured, so a cancelled
+  or failed re-encode leaves them as they were. Removed from Up next or cancelled, it is done again with its old file and scores; failed, it is
+  failed with its error and the old file stays its output. Its original is not binned again.
 - Pause freezes the running encode and holds the queue; it isn't remembered across a restart.
   Cancel kills the running job. Discarding a video being encoded is refused.
 

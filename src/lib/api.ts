@@ -30,6 +30,8 @@ export type ClipInput = { title: string; game: string; great: boolean; best: boo
 
 export type JobStatus = "pending" | "running" | "done" | "failed" | "cancelled";
 
+export type Grade = "green" | "low" | "high";
+
 export type Job = {
   id: number;
   status: JobStatus;
@@ -42,6 +44,10 @@ export type Job = {
   // The finished file below the library folder.
   output: string | null;
   error: string | null;
+  // Against the clip's quality band; null until measured, or when it couldn't be.
+  grade: Grade | null;
+  // A done job off its band with a setting to try next.
+  can_reencode: boolean;
 };
 
 // `done` holds the last 5 finished or failed, newest first.
@@ -70,9 +76,11 @@ export const clipFileName = (key: string, clip: ClipInput) => invoke<string>("cl
 export const save = (key: string, clip: ClipInput) => invoke<void>("save", { key, clip });
 export const discard = (key: string) => invoke<void>("discard", { key });
 export const queue = () => invoke<Queue>("queue");
-// Every pending job's id, in the new order.
 // Cancels a pending job.
 export const removeJob = (id: number) => invoke<void>("remove_job", { id });
+// Queues a done job again, last in line; its file is replaced when the new encode is checked. Only
+// where `can_reencode`.
+export const reencode = (id: number) => invoke<void>("reencode", { id });
 // Pause freezes the running encode and holds the queue; resume lets both go on. Neither is remembered across a restart.
 export const pause = () => invoke<void>("pause");
 export const resume = () => invoke<void>("resume");
