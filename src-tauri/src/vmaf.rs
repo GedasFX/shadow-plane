@@ -3,10 +3,10 @@ use crate::review::Piece;
 use serde::Deserialize;
 use std::ffi::OsString;
 use std::path::Path;
+use std::thread;
 
-// libvmaf queues unscored frames without limit; reading at the frame rate bounds it.
-const THROTTLE_FROM_HEIGHT: i64 = 1080;
-const THREADS: u32 = 8;
+// Memory is about 0.7 GB plus 0.2 GB a thread.
+const MAX_THREADS: usize = 16;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Scores {
@@ -42,16 +42,15 @@ struct Pooling {
     mean: f64,
 }
 
+fn threads(logical: usize) -> usize {
+    logical.clamp(1, MAX_THREADS)
+}
+
 // The arguments scoring `output` against the source cut by the pieces the encode used. libvmaf's
 // filter argument can't hold a Windows path, so `log` is a bare file name and ffmpeg runs in its folder.
 pub fn args(source: &Source, pieces: &[Piece], output: &Path, log: &str) -> Vec<OsString> {
-    let throttle: &[&str] = match source.height >= THROTTLE_FROM_HEIGHT {
-        true => &["-re"],
-        false => &[],
-    };
     let mut args: Vec<OsString> = vec!["-v".into(), "error".into()];
     let mut input = |cut: &[String], path: &Path| {
-        args.extend(throttle.iter().map(OsString::from));
         args.extend(cut.iter().map(OsString::from));
         args.extend(["-i".into(), path.into()]);
     };
@@ -80,7 +79,8 @@ pub fn args(source: &Source, pieces: &[Piece], output: &Path, log: &str) -> Vec<
         }
     }
     chains.push(format!(
-        "[d][r]libvmaf=log_fmt=json:log_path={log}:n_threads={THREADS}"
+        "[d][r]libvmaf=log_fmt=json:log_path={log}:n_threads={}",
+        threads(thread::available_parallelism().map_or(1, usize::from))
     ));
 
     args.extend(["-filter_complex".into(), chains.join(";").into()]);
@@ -152,10 +152,14 @@ mod tests {
         let expected = format!(
             "-v error -i out.mp4 -ss 10 -t 15.5 -i in.mp4 -filter_complex \
             [0:v]{SAME}[d];[1:v]{SAME}[r];\
-            [d][r]libvmaf=log_fmt=json:log_path=7.vmaf.json:n_threads=8 \
-            -an -progress pipe:1 -nostats -f null -"
+            [d][r]libvmaf=log_fmt=json:log_path=7.vmaf.json:n_threads="
         );
-        assert_eq!(got, expected);
+        let (head, threads) = got.split_at(expected.len());
+        assert_eq!(head, expected);
+        assert!(
+            threads.ends_with(" -an -progress pipe:1 -nostats -f null -"),
+            "{got}"
+        );
     }
 
     #[test]
@@ -176,19 +180,34 @@ mod tests {
     }
 
     #[test]
-    fn every_input_is_throttled_from_1080p_up_and_none_below() {
+    fn no_input_is_throttled_at_any_height() {
         let path = Path::new("in.mp4");
         let pieces = [piece(1.0, 3.0), piece(10.0, 14.5)];
 
-        let tall = line(&source(path, 1920, 1080), &pieces);
+        let tall = line(&source(path, 2560, 1440), &pieces);
         let short = line(&source(path, 1280, 720), &pieces);
 
-        assert_eq!(tall.matches("-re ").count(), 3);
-        assert_eq!(short.matches("-re").count(), 0);
-        assert!(
-            tall.starts_with("-v error -re -i out.mp4 -re -ss 1"),
-            "{tall}"
-        );
+        assert!(!tall.contains("-re "), "{tall}");
+        assert!(!short.contains("-re "), "{short}");
+        assert!(tall.starts_with("-v error -i out.mp4 -ss 1"), "{tall}");
+    }
+
+    #[test]
+    fn libvmaf_gets_the_logical_processors_up_to_16() {
+        assert_eq!(threads(4), 4);
+        assert_eq!(threads(16), 16);
+        assert_eq!(threads(32), 16);
+        assert_eq!(threads(0), 1);
+
+        let got = line(&source(Path::new("in.mp4"), 1920, 1080), &[piece(1.0, 3.0)]);
+        let n = got
+            .split("n_threads=")
+            .nth(1)
+            .unwrap()
+            .split(' ')
+            .next()
+            .unwrap();
+        assert!((1..=16).contains(&n.parse::<usize>().unwrap()), "{got}");
     }
 
     #[test]
