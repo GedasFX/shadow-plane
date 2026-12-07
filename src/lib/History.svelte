@@ -451,6 +451,12 @@
 
   .row > :not(.pick) {
     position: relative;
+    pointer-events: none;
+  }
+
+  .row .shot,
+  .row .act {
+    pointer-events: auto;
   }
 
   .shot {
