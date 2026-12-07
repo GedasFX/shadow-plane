@@ -210,8 +210,22 @@ test("the panel's play opens the viewer on the clip alone, and show in folder ac
   expect(calls.map(([cmd]) => cmd)).toEqual(["history", "show_in_folder"]);
 });
 
+test("a click on a row's title picks it, and on its show in folder button doesn't", async () => {
+  app();
+  render(History);
+  const li = (await screen.findByRole("button", { name: "Details: Photo finish" })).closest("li") as HTMLElement;
+
+  await fireEvent.click(within(li).getByText("Photo finish"));
+  expect(screen.getByRole("complementary", { name: "Photo finish" })).toBeTruthy();
+  await fireEvent.click(within(li).getByText("Photo finish"));
+  expect(screen.queryByRole("complementary")).toBeNull();
+
+  await fireEvent.click(within(li).getByRole("button", { name: "Show in folder" }));
+  expect(screen.queryByRole("complementary")).toBeNull();
+});
+
 test("a row's thumbnail plays it without picking it", async () => {
-  const calls = app();
+  app();
   render(History);
   const li = (await screen.findByRole("button", { name: "Details: Photo finish" })).closest("li") as HTMLElement;
 
@@ -219,7 +233,7 @@ test("a row's thumbnail plays it without picking it", async () => {
 
   expect(screen.getByRole("region", { name: "Clip viewer" })).toBeTruthy();
   expect(screen.queryByRole("complementary")).toBeNull();
-  expect(calls.map(([cmd]) => cmd)).not.toContain("compare");
+  expect(screen.getByRole("region", { name: "Clip viewer" }).querySelectorAll("video")).toHaveLength(1);
 });
 
 test("encode again is only there with a next setting, and queues the job", async () => {

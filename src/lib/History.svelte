@@ -52,6 +52,14 @@
     }
   }
 
+  // The row's own buttons (play, show in folder) act alone; the stretched pick button is the keyboard's way in.
+  const inButton = (e: MouseEvent) => (e.target as Element).closest("button:not(.pick)") !== null;
+
+  function pickRow(id: number) {
+    pickedId = id === pickedId ? null : id;
+    confirmingId = null;
+  }
+
   async function run(action: () => Promise<void>) {
     error = "";
     try {
@@ -181,13 +189,15 @@
           {#each group.rows as r (r.id)}
             {@const grade = gradeOf(r)}
             {@const gain = saving(r)}
-            <li class="row" data-id={r.id} class:picked={r.id === pickedId} class:gone={r.deleted}>
-              <button
-                class="pick"
-                aria-label="Details: {name(r)}"
-                aria-pressed={r.id === pickedId}
-                onclick={() => ((pickedId = r.id === pickedId ? null : r.id), (confirmingId = null))}
-              ></button>
+            <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+            <li
+              class="row"
+              data-id={r.id}
+              class:picked={r.id === pickedId}
+              class:gone={r.deleted}
+              onclick={(e) => !inButton(e) && pickRow(r.id)}
+            >
+              <button class="pick" aria-label="Details: {name(r)}" aria-pressed={r.id === pickedId}></button>
               {@render shot(r, false)}
               <span class="what">
                 <span class="title">{@render again(r, 13)}<span class="name">{name(r)}</span></span>
@@ -464,12 +474,6 @@
 
   .row > :not(.pick) {
     position: relative;
-    pointer-events: none;
-  }
-
-  .row .shot,
-  .row .act {
-    pointer-events: auto;
   }
 
   .shot {
