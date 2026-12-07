@@ -84,6 +84,13 @@ export type JobProgress = { id: number; phase: JobPhase; done_s: number; kept_s:
 export const QUEUE_CHANGED = "queue-changed";
 export const JOB_PROGRESS = "job-progress";
 
+// A piece of the clip as the encode cut it; `t0` is the original's first frame at or after its start,
+// null when it couldn't be read.
+export type Aligned = { start_s: number; end_s: number; t0: number | null };
+
+// What a wipe needs: the original's key, the frame rate the encode wrote, the pieces.
+export type Compare = { key: string; fps: number; pieces: Aligned[] };
+
 export type Scan = { sources: number; unreadable: number };
 
 // Errors reject with a string: a house code (<entity>.<property>.<rule>) or a message.
@@ -115,6 +122,9 @@ export const play = (id: number) => invoke<void>("play", { id });
 export const deleteClip = (id: number) => invoke<void>("delete_clip", { id });
 // Every finished clip, newest first; reload on `queue-changed`.
 export const history = () => invoke<HistoryRow[]>("history");
+// A done clip's pieces, fps and original for a wipe; rejects for a clip not done or deleted, or whose
+// original has left the index.
+export const compare = (id: number) => invoke<Compare>("compare", { id });
 // Explorer, with the job's file selected.
 export const showInFolder = (id: number) => invoke<void>("show_in_folder", { id });
 
@@ -123,4 +133,6 @@ export const showInFolder = (id: number) => invoke<void>("show_in_folder", { id 
 export const videoUrl = (key: string) => convertFileSrc(`video/${key}`, "media");
 export const thumbUrl = (key: string) => convertFileSrc(`thumb/${key}`, "media");
 // A done job's file as a thumbnail; 404 when it has no file.
+// A done job's file in byte ranges; 404 when it has no file.
+export const clipUrl = (id: number) => convertFileSrc(`clip/${id}`, "media");
 export const clipThumbUrl = (id: number) => convertFileSrc(`clip-thumb/${id}`, "media");
