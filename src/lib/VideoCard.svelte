@@ -52,7 +52,23 @@
       <span class="size">{formatSize(video.size)}</span>
     </span>
   </button>
-  {#if video.status === "saved"}
+  {#snippet badge()}
+    <svg
+      aria-hidden="true"
+      width="10"
+      height="10"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="3"
+      stroke-linecap="round"
+      stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7" /></svg
+    >
+    {video.saved_clips}
+  {/snippet}
+  {#if video.status === "saved" && video.jobs === 0}
+    <span class="saved">{@render badge()}</span>
+  {:else if video.status === "saved"}
     <button
       class="saved"
       aria-label={video.saved_clips === 1 ? "1 clip" : `${video.saved_clips} clips`}
@@ -60,18 +76,7 @@
       aria-expanded={open}
       onclick={() => ontoggle(open ? null : video.key)}
     >
-      <svg
-        aria-hidden="true"
-        width="10"
-        height="10"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="3"
-        stroke-linecap="round"
-        stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7" /></svg
-      >
-      {video.saved_clips}
+      {@render badge()}
     </button>
     {#if open}
       <VideoClips videoKey={video.key} {onclip} />

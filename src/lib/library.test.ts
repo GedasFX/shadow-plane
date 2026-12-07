@@ -20,6 +20,7 @@ const video = (key: string, game: string, status: Video["status"]): Video => ({
   size: 1e9,
   status,
   saved_clips: 0,
+  jobs: 0,
 });
 
 const videos = [

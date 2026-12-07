@@ -21,6 +21,7 @@ const video = {
   size: 1e9,
   status: "review",
   saved_clips: 0,
+  jobs: 0,
 };
 
 function app(handlers: Record<string, () => unknown> = {}) {

@@ -11,6 +11,8 @@ export type Video = {
   size: number;
   status: Status;
   saved_clips: number;
+  // Its clips' jobs but a cancelled one; the ✓ opens the clips list only with some.
+  jobs: number;
 };
 
 export type Piece = { start_s: number; end_s: number };

@@ -45,6 +45,8 @@ pub struct Video {
     pub size: i64,
     pub status: Status,
     pub saved_clips: i64,
+    // Its clips' jobs but a cancelled one: none for clips saved before the app had jobs.
+    pub jobs: i64,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -83,7 +85,9 @@ pub struct ClipInput {
 }
 
 const VIDEOS: &str = "SELECT s.path, s.size, s.modified_ms, s.duration_s, s.width, s.height, s.fps,
-        d.action, (SELECT count(*) FROM clip c WHERE c.decision_source = s.path)
+        d.action, (SELECT count(*) FROM clip c WHERE c.decision_source = s.path),
+        (SELECT count(*) FROM clip c JOIN job j ON j.clip_id = c.id
+          WHERE c.decision_source = s.path AND j.status != 'cancelled')
      FROM source s LEFT JOIN decision d ON d.source = s.path";
 
 pub fn file_of(key: &str) -> &str {
@@ -110,6 +114,7 @@ fn video(row: &rusqlite::Row) -> rusqlite::Result<(Video, i64, i64, f64)> {
         duration_s: row.get(3)?,
         status,
         saved_clips: row.get(8)?,
+        jobs: row.get(9)?,
     };
     Ok((video, row.get(4)?, row.get(5)?, row.get(6)?))
 }
@@ -391,6 +396,23 @@ mod tests {
             video.clips[0].file_name,
             "PEAK - 2024.02.20 - 23.46.21.02 - Big jump \u{2b50}.mp4"
         );
+    }
+
+    #[test]
+    fn the_list_counts_a_videos_jobs_but_cancelled_ones() {
+        let mut conn = library();
+        save(&mut conn, PEAK, &clip("Big jump", &[(20.0, 30.0)]), NOW).unwrap();
+        save(&mut conn, PEAK, &clip("Fall", &[(40.0, 50.5)]), NOW).unwrap();
+        assert_eq!(videos(&conn).unwrap()[0].jobs, 2);
+
+        conn.execute("UPDATE job SET status = 'cancelled' WHERE id = 1", [])
+            .unwrap();
+        assert_eq!(videos(&conn).unwrap()[0].jobs, 1);
+
+        // Clips saved before the app had jobs keep their count and have none
+        conn.execute("DELETE FROM job", []).unwrap();
+        let video = &videos(&conn).unwrap()[0];
+        assert_eq!((video.saved_clips, video.jobs), (2, 0));
     }
 
     #[test]

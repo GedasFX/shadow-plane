@@ -23,6 +23,7 @@ const detail: VideoDetail = {
   size: 1e9,
   status: "review",
   saved_clips: 1,
+  jobs: 0,
   width: 1920,
   height: 1080,
   fps: 50,
@@ -42,7 +43,7 @@ type Args = { key: string; clip: ClipInput };
 
 const onopen = vi.fn();
 const onnotice = vi.fn();
-const other = { ...detail, key: "PEAK/b.mp4", status: "review" as const, clips: [], saved_clips: 0 };
+const other = { ...detail, key: "PEAK/b.mp4", status: "review" as const, clips: [], saved_clips: 0, jobs: 0 };
 
 async function open(handlers: Record<string, (args: Args) => unknown> = {}) {
   mockIPC((cmd, args) => (cmd === "video" ? detail : handlers[cmd]?.(args as Args)));

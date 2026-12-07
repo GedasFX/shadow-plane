@@ -12,7 +12,7 @@ afterEach(() => {
   store.videos = [];
 });
 
-const video = (key: string, game: string, status: Video["status"], saved_clips = 0): Video => ({
+const video = (key: string, game: string, status: Video["status"], saved_clips = 0, jobs = saved_clips): Video => ({
   key,
   game,
   date: "2025-10-25T23:31:09",
@@ -20,6 +20,7 @@ const video = (key: string, game: string, status: Video["status"], saved_clips =
   size: 9e8,
   status,
   saved_clips,
+  jobs,
 });
 
 const all = [
@@ -304,6 +305,16 @@ test("only one list is open at a time", async () => {
   await fireEvent.click(screen.getByRole("button", { name: "1 clip" }));
 
   await waitFor(() => expect(screen.getAllByRole("dialog")).toHaveLength(1));
+});
+
+test("a saved video with no jobs shows its ✓ as a plain badge", async () => {
+  app(vi.fn(), { videos: () => [video("Make Way/old.mp4", "Make Way", "saved", 2, 0)] });
+  await show("Saved");
+
+  await screen.findByTitle("old.mp4");
+
+  expect(screen.queryByRole("button", { name: /^\d clips?$/ })).toBeNull();
+  expect(screen.getByText("2")).toBeTruthy();
 });
 
 test("a video to review or discarded has no clips button", async () => {
