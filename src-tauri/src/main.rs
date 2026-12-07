@@ -265,6 +265,7 @@ fn main() {
                     jobs::get(&conn, id)
                         .ok()
                         .flatten()
+                        .filter(|job| !job.deleted)
                         .and_then(|job| job.output)
                 };
                 responder.respond(media::respond(root, cache, &request, ffmpeg::frame, output));

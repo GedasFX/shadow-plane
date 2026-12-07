@@ -14,7 +14,8 @@ const CHUNK: u64 = 1000 * 1024;
 static MAKING: Mutex<()> = Mutex::new(());
 
 // Answers the media protocol: "video/<key>" in ranges, "thumb/<key>" as a JPEG made on first use, and
-// "clip-thumb/<job id>" the same for a job's finished file, found by `output` (its path below the library).
+// "clip/<job id>" and "clip-thumb/<job id>" the same for a job's finished file, found by `output` (its
+// path below the library).
 pub fn respond<F, O>(
     root: Option<&Path>,
     cache: &Path,
@@ -41,6 +42,9 @@ where
     };
     if kind == "clip-thumb" {
         return clip_thumbnail(root, cache, key, make, output);
+    }
+    if kind == "clip" {
+        return clip_video(root, key, range, output);
     }
     let Some(file) = below(root, key) else {
         return status(StatusCode::FORBIDDEN, Vec::new());
@@ -77,12 +81,31 @@ where
     F: Fn(&Path, &Path) -> io::Result<()>,
     O: Fn(i64) -> Option<String>,
 {
-    let output = id.parse().ok().and_then(output);
-    let Some(file) = output.and_then(|o| below(root, &o)) else {
+    let Some(file) = output_file(root, id, output) else {
         return status(StatusCode::NOT_FOUND, Vec::new());
     };
 
     thumbnail(&file, &format!("clip-thumb/{id}"), cache, make).unwrap_or_else(failed)
+}
+
+fn clip_video<O>(root: &Path, id: &str, range: Option<&str>, output: O) -> Response<Vec<u8>>
+where
+    O: Fn(i64) -> Option<String>,
+{
+    let Some(file) = output_file(root, id, output) else {
+        return status(StatusCode::NOT_FOUND, Vec::new());
+    };
+
+    video(&file, range).unwrap_or_else(failed)
+}
+
+fn output_file<O>(root: &Path, id: &str, output: O) -> Option<PathBuf>
+where
+    O: Fn(i64) -> Option<String>,
+{
+    let output = id.parse().ok().and_then(output);
+
+    output.and_then(|o| below(root, &o))
 }
 
 fn status(code: StatusCode, body: Vec<u8>) -> Response<Vec<u8>> {
@@ -419,6 +442,47 @@ mod tests {
         respond(Some(&root), &cache, &request, make, output);
 
         assert_eq!(made.get(), 2);
+    }
+
+    #[test]
+    fn a_jobs_file_is_served_in_the_range_asked_for() {
+        let dir = library();
+        let root = dir.path().join("library");
+        let output = |id| (id == 7).then(|| "PEAK/a b.mp4".to_string());
+        let request = get("clip%2F7", Some("bytes=2-5"));
+
+        let response = respond(Some(&root), dir.path(), &request, no_ffmpeg, output);
+
+        assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(response.headers()[header::CONTENT_RANGE], "bytes 2-5/10");
+        assert_eq!(response.headers()[header::CONTENT_TYPE], "video/mp4");
+        assert_eq!(response.body(), b"2345");
+    }
+
+    #[test]
+    fn a_jobs_file_that_is_unknown_gone_or_outside_the_library_is_not_found() {
+        let dir = library();
+        let root = dir.path().join("library");
+        let output = |id| match id {
+            7 => Some("PEAK/missing.mp4".to_string()),
+            8 => Some("../secret.txt".to_string()),
+            _ => None,
+        };
+        let status = |path| {
+            respond(
+                Some(&root),
+                dir.path(),
+                &get(path, Some("bytes=0-")),
+                no_ffmpeg,
+                output,
+            )
+            .status()
+        };
+
+        assert_eq!(status("clip%2F6"), StatusCode::NOT_FOUND);
+        assert_eq!(status("clip%2Fseven"), StatusCode::NOT_FOUND);
+        assert_eq!(status("clip%2F7"), StatusCode::NOT_FOUND);
+        assert_eq!(status("clip%2F8"), StatusCode::NOT_FOUND);
     }
 
     #[test]
