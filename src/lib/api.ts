@@ -122,6 +122,8 @@ export const play = (id: number) => invoke<void>("play", { id });
 export const deleteClip = (id: number) => invoke<void>("delete_clip", { id });
 // Every finished clip, newest first; reload on `queue-changed`.
 export const history = () => invoke<HistoryRow[]>("history");
+// A video's clips in clip order, any status but cancelled; one not yet encoded has no file or scores.
+export const videoClips = (key: string) => invoke<HistoryRow[]>("video_clips", { key });
 // A done clip's pieces, fps and original for a wipe; rejects for a clip not done or deleted, or whose
 // original has left the index.
 export const compare = (id: number) => invoke<Compare>("compare", { id });

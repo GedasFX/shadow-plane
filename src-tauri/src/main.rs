@@ -166,6 +166,21 @@ async fn history(app: tauri::AppHandle) -> Result<Vec<history::Row>, String> {
     work.await.map_err(|e| e.to_string())?
 }
 
+// A saved video's clips for the Library. Async for the same reason as `history`.
+#[tauri::command]
+async fn video_clips(app: tauri::AppHandle, key: String) -> Result<Vec<history::Row>, String> {
+    let work = tauri::async_runtime::spawn_blocking(move || {
+        let db = app.state::<Db>();
+        let root =
+            settings::get(&db.0.lock().unwrap(), settings::LIBRARY).map_err(|e| e.to_string())?;
+        let root = root.ok_or("No library folder chosen yet")?;
+
+        history::of_video(&db.0, Path::new(&root), &key).map_err(|e| e.to_string())
+    });
+
+    work.await.map_err(|e| e.to_string())?
+}
+
 // What the page needs to wipe a done clip against its original. Async: it reads the original's packets,
 // which a NAS may make slow.
 #[tauri::command]
@@ -328,6 +343,7 @@ fn main() {
             reencode,
             delete_clip,
             history,
+            video_clips,
             compare,
             pause,
             resume,

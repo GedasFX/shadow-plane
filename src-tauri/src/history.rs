@@ -2,7 +2,7 @@ use crate::jobs::{self, Job};
 use crate::media;
 use crate::quality::{self, Band};
 use crate::review::Error;
-use rusqlite::Connection;
+use rusqlite::{Connection, Params};
 use serde::Serialize;
 use std::ffi::OsString;
 use std::fs;
@@ -36,15 +36,15 @@ pub struct Row {
 const SHOWN: &str = "WHERE j.status IN ('done', 'failed') OR (j.status IN ('pending', 'running') AND j.output IS NOT NULL)
      ORDER BY j.finished_at DESC, j.id DESC";
 
-fn rows(conn: &Connection) -> rusqlite::Result<Vec<Row>> {
+fn rows(conn: &Connection, filter: &str, params: impl Params) -> rusqlite::Result<Vec<Row>> {
     let sql = format!(
         "SELECT {}, coalesce(j.finished_at, ''), j.encoder, j.setting, j.vmaf_mean, j.vmaf_p1, s.size, coalesce(s.binned, 0)
-         {} {SHOWN}",
+         {} {filter}",
         jobs::COLUMNS,
         jobs::FROM
     );
     let mut rows = conn.prepare(&sql)?;
-    let rows = rows.query_map([], |row| {
+    let rows = rows.query_map(params, |row| {
         let job = jobs::job(row)?;
 
         Ok(Row {
@@ -67,7 +67,24 @@ fn rows(conn: &Connection) -> rusqlite::Result<Vec<Row>> {
 
 // The database is locked for the query only; the files are read after, which a NAS may make slow.
 pub fn list(db: &Mutex<Connection>, root: &Path) -> rusqlite::Result<Vec<Row>> {
-    let mut rows = rows(&db.lock().unwrap())?;
+    let rows = rows(&db.lock().unwrap(), SHOWN, [])?;
+
+    Ok(with_sizes(rows, root))
+}
+
+// A video's clips for the Library, in clip order: every job but a cancelled one, including a job not
+// yet encoded, which has no file, scores or size.
+pub fn of_video(db: &Mutex<Connection>, root: &Path, key: &str) -> rusqlite::Result<Vec<Row>> {
+    let rows = rows(
+        &db.lock().unwrap(),
+        "WHERE c.decision_source = ?1 AND j.status != 'cancelled' ORDER BY c.position",
+        [key],
+    )?;
+
+    Ok(with_sizes(rows, root))
+}
+
+fn with_sizes(mut rows: Vec<Row>, root: &Path) -> Vec<Row> {
     for row in &mut rows {
         let file = row
             .job
@@ -78,7 +95,7 @@ pub fn list(db: &Mutex<Connection>, root: &Path) -> rusqlite::Result<Vec<Row>> {
         row.size = meta.filter(|m| m.is_file()).map(|m| m.len());
     }
 
-    Ok(rows)
+    rows
 }
 
 // Explorer's arguments to open the folder of a done job's file with it selected. The file must sit
@@ -145,7 +162,7 @@ mod tests {
         )
         .unwrap();
 
-        let rows = rows(&conn).unwrap();
+        let rows = rows(&conn, SHOWN, []).unwrap();
 
         assert_eq!(titles(&rows), ["new", "failed", "old"]);
         assert_eq!(rows[1].job.error.as_deref(), Some("boom"));
@@ -165,7 +182,7 @@ mod tests {
         )
         .unwrap();
 
-        let rows = rows(&conn).unwrap();
+        let rows = rows(&conn, SHOWN, []).unwrap();
 
         assert_eq!(titles(&rows), ["runs", "waits"]);
         let waits = &rows[1];
@@ -188,9 +205,9 @@ mod tests {
         )
         .unwrap();
 
-        let kept = rows(&conn).unwrap();
+        let kept = rows(&conn, SHOWN, []).unwrap();
         conn.execute("UPDATE source SET binned = 1", []).unwrap();
-        let binned = rows(&conn).unwrap();
+        let binned = rows(&conn, SHOWN, []).unwrap();
 
         assert_eq!((kept[0].original_size, kept[0].binned), (Some(5000), false));
         assert_eq!(kept[0].job.kept_s, 6.0);
@@ -207,7 +224,10 @@ mod tests {
             [],
         )
         .unwrap();
-        assert_eq!(rows(&conn).unwrap()[0].band, quality::DEFAULT_BAND);
+        assert_eq!(
+            rows(&conn, SHOWN, []).unwrap()[0].band,
+            quality::DEFAULT_BAND
+        );
 
         conn.execute(
             "INSERT INTO quality_target (game, band_lo, band_hi, p1_floor, edited_at) VALUES ('PEAK', 80, 85, 70, 'x')",
@@ -215,7 +235,10 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(rows(&conn).unwrap()[0].band, Band::new(80.0, 85.0, 70.0));
+        assert_eq!(
+            rows(&conn, SHOWN, []).unwrap()[0].band,
+            Band::new(80.0, 85.0, 70.0)
+        );
     }
 
     #[test]
@@ -239,6 +262,61 @@ mod tests {
 
         let sizes: Vec<_> = rows.iter().map(|r| r.size).collect();
         assert_eq!(sizes, [Some(5), None, None]);
+    }
+
+    #[test]
+    fn a_videos_clips_come_in_clip_order_with_every_status_but_cancelled() {
+        // Clip order is the order they were saved in, not the finish time's.
+        let mut conn = library();
+        for title in ["pending", "done", "failed", "deleted", "cancelled"] {
+            save(&mut conn, title, &[(1.0, 2.0)]);
+        }
+        conn.execute_batch(
+            "UPDATE job SET status = 'done', output = '_Processed/here.mp4', finished_at = '2026-12-05' WHERE id = 2;
+             UPDATE job SET status = 'failed', error = 'x', finished_at = '2026-12-01' WHERE id = 3;
+             UPDATE job SET status = 'done', output = '_Processed/gone.mp4', finished_at = '2026-12-09', deleted_at = 'x' WHERE id = 4;
+             UPDATE job SET status = 'cancelled' WHERE id = 5;",
+        )
+        .unwrap();
+        let other = "OTHER/b.mp4";
+        conn.execute(
+            "INSERT INTO source (path, size, modified_ms, duration_s, width, height, fps, video_bps) VALUES (?1, 1, 1, 60, 2560, 1440, 60, 1)",
+            [other],
+        )
+        .unwrap();
+        let clip = ClipInput {
+            title: "other".into(),
+            game: "OTHER".into(),
+            great: false,
+            best: false,
+            pieces: vec![Piece {
+                start_s: 1.0,
+                end_s: 2.0,
+            }],
+        };
+        review::save(&mut conn, other, &clip, "2026-12-01T10:00:00Z").unwrap();
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir_all(root.path().join("_Processed")).unwrap();
+        fs::write(root.path().join("_Processed/here.mp4"), b"12345").unwrap();
+        let db = Mutex::new(conn);
+
+        let rows = of_video(&db, root.path(), KEY).unwrap();
+
+        assert_eq!(titles(&rows), ["pending", "done", "failed", "deleted"]);
+        let states: Vec<_> = rows
+            .iter()
+            .map(|r| (r.job.status.as_str(), r.job.output.is_some(), r.size))
+            .collect();
+        assert_eq!(
+            states,
+            [
+                ("pending", false, None),
+                ("done", true, Some(5)),
+                ("failed", false, None),
+                ("done", true, None)
+            ]
+        );
+        assert!(rows[3].job.deleted);
     }
 
     #[test]
