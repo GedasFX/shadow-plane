@@ -55,7 +55,10 @@ placeholder holds its place in the header).
   job's play opens its file in the default video player; a failed one has no file to play.
 - A removed job is cancelled and shows nowhere; Done lists only finished and failed jobs. Discarding a video drops its jobs.
 - One job runs at a time: one encode already uses the whole machine.
-- A job encodes (phase **encode**), then decodes its output in full (**check**), then lands in
+- A job encodes (phase **encode**), then checks its output (**check**): a full decode, then a VMAF
+  score against the source cut the same way, one percentage across both (the decode is the first
+  tenth). A failed or suspect score leaves the clip published with no scores and records nothing; a good
+  one is kept on the job and as a measurement of its profile, which outlives the clip. Then it lands in
   `_Processed/<game>/<file name>` (` (2)`, ` (3)` when taken; never overwritten). The original goes
   to `_Bin` once every job of its video is done; a failed, cancelled or pending one keeps it.
 - Pause freezes the running encode and holds the queue; it isn't remembered across a restart.

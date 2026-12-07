@@ -6,8 +6,10 @@ use crate::files;
 use crate::jobs;
 use crate::media;
 use crate::quality;
+use crate::review::Piece;
 use crate::settings;
 use crate::verify;
+use crate::vmaf;
 use rusqlite::Connection;
 use serde::Serialize;
 use std::ffi::OsString;
@@ -21,6 +23,8 @@ use std::time::{Duration, Instant};
 pub const PROCESSED: &str = "_Processed";
 
 const PROGRESS_EVERY: Duration = Duration::from_millis(250);
+// The check phase's two passes share its percentage: the decode is quick, the VMAF pass is not.
+const DECODE_SHARE: f64 = 0.1;
 const GONE: &str = "The video isn't in the library any more";
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -52,6 +56,14 @@ pub trait Control: Send + Sync {
     fn kill(&self) -> io::Result<()>;
 }
 
+// What the worker reads off a finished output besides the probe checks.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Facts {
+    pub video_bps: i64,
+    // The video stream's frame count, when the container states one.
+    pub frames: Option<i64>,
+}
+
 pub struct Process {
     pub control: Arc<dyn Control>,
     // Blocks until the process ends; Ok holds its stderr tail.
@@ -61,13 +73,15 @@ pub struct Process {
 // What the worker needs of ffmpeg, so a test can stand in for it.
 pub trait Tools: Send + Sync + 'static {
     fn streams(&self, file: &Path) -> io::Result<Streams>;
-    // `on_progress` gets the seconds of output written so far, on a thread of its own.
+    // Runs in `dir`; `on_progress` gets the seconds of output written so far, on a thread of its own.
     fn start(
         &self,
         args: &[OsString],
+        dir: &Path,
         on_progress: Box<dyn FnMut(f64) + Send>,
     ) -> io::Result<Process>;
     fn probes(&self, file: &Path, size: (i64, i64), kept_s: f64) -> Result<(), String>;
+    fn facts(&self, file: &Path) -> Result<Facts, String>;
 }
 
 #[cfg(windows)]
@@ -97,9 +111,10 @@ impl Tools for Real {
     fn start(
         &self,
         args: &[OsString],
+        dir: &Path,
         on_progress: Box<dyn FnMut(f64) + Send>,
     ) -> io::Result<Process> {
-        let running = self.0.start(args, on_progress)?;
+        let running = self.0.start(args, dir, on_progress)?;
         let control = Arc::new(running.control());
 
         Ok(Process {
@@ -111,13 +126,27 @@ impl Tools for Real {
     fn probes(&self, file: &Path, size: (i64, i64), kept_s: f64) -> Result<(), String> {
         verify::probes(file, size, kept_s)
     }
+
+    fn facts(&self, file: &Path) -> Result<Facts, String> {
+        let probe = crate::ffmpeg::probe(file)
+            .map_err(|e| e.to_string())?
+            .ok_or("The output has no video stream")?;
+        let frames = crate::ffmpeg::frames(file).map_err(|e| e.to_string())?;
+
+        Ok(Facts {
+            video_bps: probe.video_bps,
+            frames,
+        })
+    }
 }
 
-// Rate and throttle of one phase's progress; the clock is passed in.
+// Rate and throttle of one ffmpeg's progress; the clock is passed in. `span` is the part of its
+// phase's bar it fills, as fractions: the check phase's two passes run 0 to 1 once between them.
 struct Tracker {
     id: i64,
     phase: Phase,
     kept_s: f64,
+    span: (f64, f64),
     started: Instant,
     paused_total: Duration,
     paused_since: Option<Instant>,
@@ -125,11 +154,12 @@ struct Tracker {
 }
 
 impl Tracker {
-    fn new(id: i64, phase: Phase, kept_s: f64, now: Instant) -> Tracker {
+    fn new(id: i64, phase: Phase, kept_s: f64, span: (f64, f64), now: Instant) -> Tracker {
         Tracker {
             id,
             phase,
             kept_s,
+            span,
             started: now,
             paused_total: Duration::ZERO,
             paused_since: None,
@@ -163,7 +193,8 @@ impl Tracker {
         Some(Progress {
             id: self.id,
             phase: self.phase,
-            done_s,
+            done_s: self.kept_s
+                * (self.span.0 + (self.span.1 - self.span.0) * done_s / self.kept_s),
             kept_s: self.kept_s,
             left_s,
         })
@@ -197,6 +228,20 @@ struct Shared {
     emit: Box<dyn Fn(Event) + Send + Sync>,
     state: Mutex<State>,
     wake: Condvar,
+}
+
+// What the job's encode is made with: its profile and the setting predicted for it.
+struct Plan {
+    key: quality::Key,
+    setting: f64,
+}
+
+fn log_name(id: i64) -> String {
+    format!("{id}.vmaf.json")
+}
+
+fn kept_s(pieces: &[Piece]) -> f64 {
+    pieces.iter().map(|p| p.end_s - p.start_s).sum()
 }
 
 enum Stop {
@@ -360,6 +405,7 @@ impl Worker {
         let staged = self.shared.stage.join(format!("{id}.mp4"));
         let outcome = self.encode(id, root, &staged);
         let _ = fs::remove_file(&staged);
+        let _ = fs::remove_file(self.shared.stage.join(log_name(id)));
 
         let now = chrono::Utc::now().to_rfc3339();
         let (status, output, error) = match &outcome {
@@ -420,7 +466,7 @@ impl Worker {
 
         let streams = self.shared.tools.streams(&file).map_err(failed)?;
         let pieces = encode_args::normalise(&pieces, source.duration_s);
-        let kept_s: f64 = pieces.iter().map(|p| p.end_s - p.start_s).sum();
+        let kept_s = kept_s(&pieces);
         fs::create_dir_all(&self.shared.stage).map_err(failed)?;
         let input = Source {
             path: &file,
@@ -431,10 +477,10 @@ impl Worker {
             audio_tracks: streams.audio_tracks,
             colour: streams.colour,
         };
-        let setting = self.predict(&job, &source)?;
-        let args = encode_args::args(&input, &pieces, setting as u32, staged);
+        let plan = self.predict(&job, &source)?;
+        let args = encode_args::args(&input, &pieces, plan.setting as u32, staged);
 
-        self.run(id, Phase::Encode, &args, kept_s)?;
+        self.run(id, Phase::Encode, &args, kept_s, (0.0, 1.0))?;
         self.not_cancelled()?;
         let size = encode_args::output_size(source.width, source.height);
         self.shared
@@ -443,17 +489,20 @@ impl Worker {
             .map_err(failed)?;
         self.not_cancelled()?;
 
-        let errors = self.run(id, Phase::Check, &verify::decode_args(staged), kept_s)?;
+        let decode = verify::decode_args(staged);
+        let errors = self.run(id, Phase::Check, &decode, kept_s, (0.0, DECODE_SHARE))?;
         if !errors.trim().is_empty() {
             return Err(failed(errors));
         }
         self.not_cancelled()?;
 
+        self.measure(&input, &pieces, staged, &plan, id)?;
+
         publish(root, staged, &job.game, &job.file_name).map_err(failed)
     }
 
-    // The job's quality setting from the measurements of clips like it; the job records it.
-    fn predict(&self, job: &jobs::Job, source: &Probe) -> Result<f64, Stop> {
+    // The job's profile and quality setting from the measurements of clips like it; the job records it.
+    fn predict(&self, job: &jobs::Job, source: &Probe) -> Result<Plan, Stop> {
         let db = self.shared.db.lock().unwrap();
         let (_, height) = encode_args::output_size(source.width, source.height);
         let key = quality::key(quality::SVT_AV1, &job.game, height, source);
@@ -462,7 +511,51 @@ impl Worker {
         let setting = quality::predict(&points, band, key.bpp_band).setting;
         jobs::set_encode(&db, job.id, key.encoder, setting).map_err(failed)?;
 
-        Ok(setting)
+        Ok(Plan { key, setting })
+    }
+
+    // Scores the output against its source and records the result. The decode check proved the file, so
+    // a failed or suspect measurement leaves the scores empty and the clip still goes out.
+    fn measure(
+        &self,
+        input: &Source,
+        pieces: &[Piece],
+        staged: &Path,
+        plan: &Plan,
+        id: i64,
+    ) -> Result<(), Stop> {
+        let args = vmaf::args(input, pieces, staged, &log_name(id));
+        let span = (DECODE_SHARE, 1.0);
+        match self.run(id, Phase::Check, &args, kept_s(pieces), span) {
+            Err(Stop::Cancelled) => return Err(Stop::Cancelled),
+            Err(Stop::Failed(_)) => return Ok(()),
+            Ok(_) => {}
+        }
+
+        let scores = fs::read(self.shared.stage.join(log_name(id)))
+            .ok()
+            .and_then(|json| vmaf::parse(&json));
+        let facts = self.shared.tools.facts(staged);
+        let (Some(scores), Ok(facts)) = (scores, facts) else {
+            return Ok(());
+        };
+        if vmaf::suspect(&scores, facts.frames) {
+            return Ok(());
+        }
+
+        let point = quality::Point {
+            setting: plan.setting,
+            mean: scores.mean,
+            p1: scores.p1,
+        };
+        let mbps = (facts.video_bps as f64 / 1e6 * 1000.0).round() / 1000.0;
+        let now = chrono::Utc::now().to_rfc3339();
+        let db = self.shared.db.lock().unwrap();
+        let tx = db.unchecked_transaction().map_err(failed)?;
+        jobs::set_vmaf(&tx, id, scores.mean, scores.p1).map_err(failed)?;
+        quality::record(&tx, &plan.key, id, mbps, &point, &now).map_err(failed)?;
+
+        tx.commit().map_err(failed)
     }
 
     fn not_cancelled(&self) -> Result<(), Stop> {
@@ -475,8 +568,21 @@ impl Worker {
     }
 
     // One ffmpeg of the job, registered so pause, resume and cancel reach it; Ok is its stderr tail.
-    fn run(&self, id: i64, phase: Phase, args: &[OsString], kept_s: f64) -> Result<String, Stop> {
-        let tracker = Arc::new(Mutex::new(Tracker::new(id, phase, kept_s, Instant::now())));
+    fn run(
+        &self,
+        id: i64,
+        phase: Phase,
+        args: &[OsString],
+        kept_s: f64,
+        span: (f64, f64),
+    ) -> Result<String, Stop> {
+        let tracker = Arc::new(Mutex::new(Tracker::new(
+            id,
+            phase,
+            kept_s,
+            span,
+            Instant::now(),
+        )));
         let on_progress = {
             let tracker = tracker.clone();
             let shared = self.shared.clone();
@@ -490,7 +596,7 @@ impl Worker {
         let process = self
             .shared
             .tools
-            .start(args, Box::new(on_progress))
+            .start(args, &self.shared.stage, Box::new(on_progress))
             .map_err(failed)?;
 
         {
@@ -597,6 +703,11 @@ mod tests {
         release: AtomicBool,
         fail_encode: AtomicBool,
         bad_decode: AtomicBool,
+        fail_vmaf: AtomicBool,
+        // The log the VMAF pass writes; none writes nothing.
+        vmaf_log: Mutex<Option<String>>,
+        // The frame count the output's container states.
+        output_frames: Mutex<Option<i64>>,
         live: AtomicUsize,
         most_live: AtomicUsize,
         paused: AtomicBool,
@@ -636,10 +747,23 @@ mod tests {
         fn start(
             &self,
             args: &[OsString],
+            dir: &Path,
             mut on_progress: Box<dyn FnMut(f64) + Send>,
         ) -> io::Result<Process> {
-            let checking = args.iter().any(|a| a == "null");
+            let text: Vec<String> = args
+                .iter()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect();
+            let decoding = text.iter().any(|a| a == "-xerror");
+            let measuring = text.iter().any(|a| a.contains("libvmaf"));
+            let checking = decoding || measuring;
             let fake = self.clone();
+            if measuring && let Some(json) = fake.vmaf_log.lock().unwrap().as_ref() {
+                let graph = text.iter().find(|a| a.contains("log_path=")).unwrap();
+                let (_, from) = graph.split_once("log_path=").unwrap();
+                let name = from.split(':').next().unwrap();
+                fs::write(dir.join(name), json)?;
+            }
             if !checking {
                 let output = Path::new(args.last().unwrap());
                 fs::write(output, b"encoded")?;
@@ -668,7 +792,9 @@ mod tests {
                     Err("killed".to_string())
                 } else if !checking && fake.fail_encode.load(Ordering::SeqCst) {
                     Err("ffmpeg failed: bad input".to_string())
-                } else if checking && fake.bad_decode.load(Ordering::SeqCst) {
+                } else if measuring && fake.fail_vmaf.load(Ordering::SeqCst) {
+                    Err("ffmpeg failed: no libvmaf".to_string())
+                } else if decoding && fake.bad_decode.load(Ordering::SeqCst) {
                     Ok("invalid data found".to_string())
                 } else {
                     Ok(String::new())
@@ -684,6 +810,21 @@ mod tests {
         fn probes(&self, _: &Path, _: (i64, i64), _: f64) -> Result<(), String> {
             Ok(())
         }
+
+        fn facts(&self, _: &Path) -> Result<Facts, String> {
+            Ok(Facts {
+                video_bps: 5_000_000,
+                frames: *self.output_frames.lock().unwrap(),
+            })
+        }
+    }
+
+    // The log of `frames` frames each scoring `score`.
+    fn log(frames: usize, score: f64) -> String {
+        let each = format!(r#"{{"metrics":{{"vmaf":{score}}}}}"#);
+        let all = vec![each; frames].join(",");
+
+        format!(r#"{{"frames":[{all}],"pooled_metrics":{{"vmaf":{{"mean":{score}}}}}}}"#)
     }
 
     struct Setup {
@@ -856,6 +997,168 @@ mod tests {
                 .query_row("SELECT count(*) FROM quality_profile", [], |row| row.get(0))
                 .unwrap();
         assert_eq!(profiles, 0);
+    }
+
+    fn measurements(s: &Setup) -> Vec<(i64, f64, f64, f64, f64, Option<i64>)> {
+        let db = s.db.lock().unwrap();
+        let mut rows = db
+            .prepare(
+                "SELECT profile_id, setting, mbps, vmaf_mean, vmaf_p1, job_id FROM quality_measurement ORDER BY id",
+            )
+            .unwrap();
+        rows.query_map([], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+            ))
+        })
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+    }
+
+    fn scores(s: &Setup, id: i64) -> (Option<f64>, Option<f64>) {
+        s.db.lock()
+            .unwrap()
+            .query_row(
+                "SELECT vmaf_mean, vmaf_p1 FROM job WHERE id = ?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap()
+    }
+
+    fn profiles(s: &Setup) -> i64 {
+        s.db.lock()
+            .unwrap()
+            .query_row("SELECT count(*) FROM quality_profile", [], |row| row.get(0))
+            .unwrap()
+    }
+
+    #[test]
+    fn a_measured_job_keeps_its_scores_and_makes_its_profile_with_its_first_point() {
+        let s = setup();
+        *s.fake.vmaf_log.lock().unwrap() = Some(log(120, 90.0));
+        *s.fake.output_frames.lock().unwrap() = Some(120);
+        let id = s.save(PEAK, "a");
+
+        s.worker.run_next();
+
+        // The 1440p source at 20 Mbps is 0.09 bits per pixel: lean, which starts at 52.
+        assert_eq!(s.status(id), "done");
+        assert_eq!(scores(&s, id), (Some(90.0), Some(90.0)));
+        assert_eq!(measurements(&s), [(1, 52.0, 5.0, 90.0, 90.0, Some(id))]);
+        let band: String =
+            s.db.lock()
+                .unwrap()
+                .query_row("SELECT bpp_band FROM quality_profile", [], |row| row.get(0))
+                .unwrap();
+        assert_eq!(band, "lean");
+        assert!(s.staged().is_empty());
+    }
+
+    #[test]
+    fn a_measurement_joins_the_profile_that_exists() {
+        let s = setup();
+        *s.fake.vmaf_log.lock().unwrap() = Some(log(120, 90.0));
+        s.db.lock()
+            .unwrap()
+            .execute_batch(
+                "INSERT INTO quality_profile (id, encoder, game, tier, bpp_band) VALUES (7, 'svt-av1', 'PEAK', 1440, 'lean');",
+            )
+            .unwrap();
+        let id = s.save(PEAK, "a");
+
+        s.worker.run_next();
+
+        assert_eq!(profiles(&s), 1);
+        assert_eq!(measurements(&s), [(7, 52.0, 5.0, 90.0, 90.0, Some(id))]);
+    }
+
+    #[test]
+    fn a_suspect_measurement_publishes_the_clip_with_no_scores_and_records_nothing() {
+        let s = setup();
+        *s.fake.vmaf_log.lock().unwrap() = Some(log(120, 50.0));
+        let low = s.save(PEAK, "low");
+        s.worker.run_next();
+        // Good scores, but 119 frames compared where the output has 120.
+        *s.fake.vmaf_log.lock().unwrap() = Some(log(119, 90.0));
+        *s.fake.output_frames.lock().unwrap() = Some(120);
+        let short = s.save(OTHER, "short");
+
+        s.worker.run_next();
+
+        for id in [low, short] {
+            assert_eq!(s.status(id), "done");
+            assert_eq!(scores(&s, id), (None, None));
+        }
+        assert_eq!(s.processed().len(), 2);
+        assert!(measurements(&s).is_empty() && profiles(&s) == 0);
+    }
+
+    #[test]
+    fn a_failed_or_unreadable_measurement_publishes_the_clip_with_no_scores() {
+        let s = setup();
+        s.fake.fail_vmaf.store(true, Ordering::SeqCst);
+        *s.fake.vmaf_log.lock().unwrap() = Some(log(120, 90.0));
+        let failed = s.save(PEAK, "failed");
+        s.worker.run_next();
+        s.fake.fail_vmaf.store(false, Ordering::SeqCst);
+        *s.fake.vmaf_log.lock().unwrap() = Some("{".to_string());
+        let unreadable = s.save(OTHER, "unreadable");
+
+        s.worker.run_next();
+
+        for id in [failed, unreadable] {
+            assert_eq!(s.status(id), "done");
+            assert_eq!(scores(&s, id), (None, None));
+        }
+        assert_eq!(s.processed().len(), 2);
+        assert!(measurements(&s).is_empty() && s.staged().is_empty());
+    }
+
+    #[test]
+    fn a_measurement_outlives_its_discarded_clip() {
+        let s = setup();
+        *s.fake.vmaf_log.lock().unwrap() = Some(log(120, 90.0));
+        s.save(PEAK, "a");
+        s.worker.run_next();
+
+        review::discard(&s.db.lock().unwrap(), PEAK, "2026-11-06T11:00:00Z").unwrap();
+
+        assert_eq!(
+            s.db.lock()
+                .unwrap()
+                .query_row("SELECT count(*) FROM job", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+        assert_eq!(measurements(&s), [(1, 52.0, 5.0, 90.0, 90.0, None)]);
+    }
+
+    #[test]
+    fn the_check_phase_runs_from_zero_to_the_end_once_across_both_passes() {
+        let s = setup();
+        s.save(PEAK, "a");
+
+        s.worker.run_next();
+
+        // 4 s kept. The decode fills the first tenth, the VMAF pass the rest; each reports 1 s of 4.
+        let events = s.events.lock().unwrap();
+        let checks: Vec<f64> = events
+            .iter()
+            .filter_map(|e| match e {
+                Event::Progress(p) if p.phase == Phase::Check => Some(p.done_s),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(checks.len(), 2);
+        assert!((checks[0] - 0.1).abs() < 1e-9, "{checks:?}");
+        assert!((checks[1] - 1.3).abs() < 1e-9, "{checks:?}");
     }
 
     #[test]
@@ -1114,14 +1417,14 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(phases, [Phase::Encode, Phase::Check]);
+        assert_eq!(phases, [Phase::Encode, Phase::Check, Phase::Check]);
     }
 
     #[test]
     fn progress_comes_at_most_four_a_second_with_a_rate_that_skips_paused_time() {
         let t0 = Instant::now();
         let at = |ms| t0 + Duration::from_millis(ms);
-        let mut tracker = Tracker::new(1, Phase::Encode, 100.0, t0);
+        let mut tracker = Tracker::new(1, Phase::Encode, 100.0, (0.0, 1.0), t0);
 
         assert_eq!(tracker.sample(at(0), 0.0).unwrap().left_s, None);
         assert!(tracker.sample(at(100), 1.0).is_none());
@@ -1197,8 +1500,24 @@ mod tests {
         assert_eq!((job.status.as_str(), job.error), ("done", None));
         let output = root.path().join(job.output.unwrap());
         verify::probes(&output, (320, 180), 2.0).unwrap();
+        let (mean, p1): (f64, f64) = db
+            .lock()
+            .unwrap()
+            .query_row("SELECT vmaf_mean, vmaf_p1 FROM job", [], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .unwrap();
+        assert!(mean > 60.0 && p1 > 20.0, "{mean} {p1}");
+        let measured: i64 = db
+            .lock()
+            .unwrap()
+            .query_row("SELECT count(*) FROM quality_measurement", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(measured, 1);
         assert!(root.path().join("_Bin").join(PEAK).exists());
-        assert!(!stage.join("1.mp4").exists());
+        assert!(!stage.join("1.mp4").exists() && !stage.join("1.vmaf.json").exists());
         assert!(
             events
                 .lock()

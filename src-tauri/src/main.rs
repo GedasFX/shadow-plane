@@ -16,6 +16,7 @@ mod quality;
 mod review;
 mod settings;
 mod verify;
+mod vmaf;
 mod worker;
 
 use rusqlite::Connection;

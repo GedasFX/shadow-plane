@@ -3,6 +3,7 @@ use std::ffi::OsString;
 use std::io::{self, BufRead, BufReader, Read};
 use std::os::windows::io::{AsRawHandle, RawHandle};
 use std::os::windows::process::CommandExt;
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -47,14 +48,16 @@ impl Encoder {
         Ok(Encoder { job })
     }
 
-    // Starts ffmpeg; `on_progress` gets the seconds of output written so far, on a thread of its own.
+    // Starts ffmpeg in `dir`; `on_progress` gets the seconds of output written so far, on a thread of its own.
     pub fn start(
         &self,
         args: &[OsString],
+        dir: &Path,
         on_progress: impl FnMut(f64) + Send + 'static,
     ) -> io::Result<Running> {
         let mut child = Command::new("ffmpeg")
             .args(args)
+            .current_dir(dir)
             .creation_flags(BELOW_NORMAL_PRIORITY_CLASS | CREATE_NO_WINDOW)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -225,7 +228,7 @@ mod tests {
     fn decode(file: &Path) -> Result<(), String> {
         let encoder = Encoder::new().unwrap();
         let running = encoder
-            .start(&verify::decode_args(file), |_| {})
+            .start(&verify::decode_args(file), file.parent().unwrap(), |_| {})
             .map_err(|e| e.to_string())?;
 
         match running.wait()?.trim() {
@@ -249,7 +252,7 @@ mod tests {
 
         let encoder = Encoder::new().unwrap();
         let running = encoder
-            .start(&args, move |_| {
+            .start(&args, folder.path(), move |_| {
                 seen_by_reader.fetch_add(1, Ordering::SeqCst);
             })
             .unwrap();
@@ -306,7 +309,7 @@ mod tests {
         let written_by_reader = written.clone();
         let encoder = Encoder::new().unwrap();
         let running = encoder
-            .start(&args, move |seconds| {
+            .start(&args, folder.path(), move |seconds| {
                 written_by_reader.store((seconds * 1000.0) as u64, Ordering::SeqCst);
             })
             .unwrap();

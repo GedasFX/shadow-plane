@@ -185,6 +185,39 @@ pub fn points(conn: &Connection, key: &Key) -> rusqlite::Result<Vec<Point>> {
     points.collect()
 }
 
+// A job's measured encode becomes a point of its profile; the profile is made with its first one.
+pub fn record(
+    conn: &Connection,
+    key: &Key,
+    job_id: i64,
+    mbps: f64,
+    point: &Point,
+    now: &str,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT OR IGNORE INTO quality_profile (encoder, game, tier, bpp_band) VALUES (?1, ?2, ?3, ?4)",
+        (key.encoder, &key.game, key.tier, key.bpp_band.name()),
+    )?;
+    conn.execute(
+        "INSERT INTO quality_measurement (profile_id, setting, mbps, vmaf_mean, vmaf_p1, measured_at, job_id)
+         VALUES ((SELECT id FROM quality_profile WHERE encoder = ?1 AND game = ?2 AND tier = ?3 AND bpp_band = ?4),
+                 ?5, ?6, ?7, ?8, ?9, ?10)",
+        (
+            key.encoder,
+            &key.game,
+            key.tier,
+            key.bpp_band.name(),
+            point.setting,
+            mbps,
+            point.mean,
+            point.p1,
+            now,
+            job_id,
+        ),
+    )?;
+    Ok(())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum How {
     // A fit over two or more points.

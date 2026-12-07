@@ -190,6 +190,15 @@ pub fn set_encode(conn: &Connection, id: i64, encoder: &str, setting: f64) -> ru
     Ok(())
 }
 
+// The scores of the finished encode.
+pub fn set_vmaf(conn: &Connection, id: i64, mean: f64, p1: f64) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE job SET vmaf_mean = ?2, vmaf_p1 = ?3 WHERE id = ?1",
+        (id, mean, p1),
+    )?;
+    Ok(())
+}
+
 pub fn set_error(conn: &Connection, id: i64, error: &str) -> rusqlite::Result<()> {
     conn.execute("UPDATE job SET error = ?2 WHERE id = ?1", (id, error))?;
     Ok(())

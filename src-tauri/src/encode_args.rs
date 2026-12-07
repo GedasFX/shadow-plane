@@ -59,12 +59,27 @@ pub fn output_size(width: i64, height: i64) -> (i64, i64) {
     (width / 2 * 2, height / 2 * 2)
 }
 
+// The output's frame rate, and so the reference's: the source's, whole and capped.
+pub fn fps(source_fps: f64) -> f64 {
+    source_fps.round().clamp(1.0, MAX_FPS)
+}
+
+// An input's `-ss` and `-t` for one piece; the VMAF reference cuts the source with the same ones.
+pub fn cut(piece: &Piece) -> [String; 4] {
+    [
+        "-ss".to_string(),
+        piece.start_s.to_string(),
+        "-t".to_string(),
+        millis(piece.end_s - piece.start_s).to_string(),
+    ]
+}
+
 // The ffmpeg arguments for one clip; `pieces` come from `normalise`.
 pub fn args(source: &Source, pieces: &[Piece], crf: u32, output: &Path) -> Vec<OsString> {
     let mut args: Vec<OsString> = Vec::new();
     let tracks = source.audio_tracks;
 
-    let fps = source.fps.round().clamp(1.0, MAX_FPS);
+    let fps = fps(source.fps);
     let mut tail = Vec::new();
     if source.width % 2 != 0 || source.height % 2 != 0 {
         tail.push("scale=w=trunc(iw/2)*2:h=trunc(ih/2)*2:flags=lanczos".to_string());
@@ -92,9 +107,7 @@ pub fn args(source: &Source, pieces: &[Piece], crf: u32, output: &Path) -> Vec<O
     } else {
         let mut chains = Vec::new();
         for (k, piece) in pieces.iter().enumerate() {
-            let length = millis(piece.end_s - piece.start_s);
-            args.extend(["-ss".into(), piece.start_s.to_string().into()]);
-            args.extend(["-t".into(), length.to_string().into()]);
+            args.extend(cut(piece).map(OsString::from));
             args.extend(["-i".into(), source.path.into()]);
             chains.push(format!("[{k}:v]setpts=PTS-STARTPTS[v{k}]"));
             for t in 0..tracks {

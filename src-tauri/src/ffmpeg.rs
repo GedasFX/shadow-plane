@@ -84,6 +84,19 @@ pub fn probe(file: &Path) -> io::Result<Option<Probe>> {
     Ok(parse(&output.stdout))
 }
 
+// The video stream's frame count from its header; None when the container doesn't state one.
+pub fn frames(file: &Path) -> io::Result<Option<i64>> {
+    let mut ffprobe = Command::new("ffprobe");
+    ffprobe
+        .args(["-v", "error", "-select_streams", "v:0"])
+        .args(["-show_entries", "stream=nb_frames", "-of", "json"])
+        .arg(file);
+
+    let output = run(ffprobe)?;
+
+    Ok(parse_frames(&output.stdout))
+}
+
 // The audio track count and the first video stream's colour tags.
 pub fn streams(file: &Path) -> io::Result<Streams> {
     let mut ffprobe = Command::new("ffprobe");
@@ -163,6 +176,21 @@ fn parse(json: &[u8]) -> Option<Probe> {
         fps,
         video_bps,
     })
+}
+
+fn parse_frames(json: &[u8]) -> Option<i64> {
+    #[derive(Deserialize)]
+    struct Counted {
+        streams: Vec<Frames>,
+    }
+    #[derive(Deserialize)]
+    struct Frames {
+        nb_frames: Option<String>,
+    }
+
+    let counted: Counted = serde_json::from_slice(json).ok()?;
+
+    counted.streams.first()?.nb_frames.as_deref()?.parse().ok()
 }
 
 fn parse_streams(json: &[u8]) -> Option<Streams> {
@@ -257,6 +285,14 @@ mod tests {
         assert_eq!(streams.colour.space.as_deref(), Some("smpte170m"));
         assert_eq!(streams.colour.primaries, None);
         assert_eq!(streams.colour.trc.as_deref(), Some("bt709"));
+    }
+
+    #[test]
+    fn reads_the_frame_count_when_the_header_has_one() {
+        let counted = br#"{ "streams": [{ "nb_frames": "120" }] }"#;
+        assert_eq!(parse_frames(counted), Some(120));
+        assert_eq!(parse_frames(br#"{ "streams": [{}] }"#), None);
+        assert_eq!(parse_frames(br#"{ "streams": [] }"#), None);
     }
 
     #[test]
