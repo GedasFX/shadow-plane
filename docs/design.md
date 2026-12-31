@@ -170,7 +170,8 @@ reading Deleted, with nothing to play.
   zoom. The clip is the master and plays its sound; the original, muted, follows the frame the clip has painted:
   exact when paused or on pause (it goes to the frame where playback stopped), resynced past five frames of drift while playing. A frame counts as soon as it is painted, even while its seek is still settling. The original's frame is the one the encode took,
   on ffmpeg's own grid (laid from the cut; a join starts where the pieces before it end, their audio counted),
-  computed from the original's frame times; an original whose times can't be read isn't compared.
+  computed from the original's frame times; an original whose times can't be read isn't compared, and
+  the viewer says why: FFmpeg isn't found, or the original is missing or can't be read.
 - The clip's frames are counted from its first painted frame (`mediaTime` of the first frame the load paints, with no seek;
   the controls and keys wait for it): frame `k` paints at
   `start + k / fps` and is sought at its middle. A single piece's file starts a little after 0.

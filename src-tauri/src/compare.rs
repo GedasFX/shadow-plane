@@ -5,6 +5,7 @@ use crate::media;
 use crate::review::{Error, Piece};
 use rusqlite::Connection;
 use serde::Serialize;
+use std::io;
 use std::path::Path;
 
 // Float error allowed around a boundary; a frame exactly on one goes to the later side, as in ffmpeg.
@@ -33,10 +34,10 @@ pub struct Compare {
 
 // A done clip's compare data; refused when the clip is deleted or not done, or its original has left
 // the index or can't be read. `read` gives a file's frame times over these spans, and whether it has
-// audio.
+// audio; NotFound is FFmpeg's absence, not the file's.
 pub fn compare<F>(conn: &Connection, root: &Path, id: i64, read: F) -> Result<Compare, Error>
 where
-    F: Fn(&Path, &[(f64, f64)]) -> Option<(FrameTimes, bool)>,
+    F: Fn(&Path, &[(f64, f64)]) -> io::Result<(FrameTimes, bool)>,
 {
     let job = jobs::get(conn, id)?.ok_or(Error::Invalid("job.id.unknown"))?;
     if job.deleted {
@@ -53,10 +54,15 @@ where
     let spans: Vec<_> = pieces.iter().map(|p| (p.start_s, p.end_s)).collect();
     let fps = fps(source.fps);
 
-    let file = media::below(root, &job.key).map(|file| media::in_bin_if_gone(root, &job.key, file));
-    let pieces = file
-        .and_then(|file| read(&file, &spans))
-        .and_then(|(frames, audio)| align(&frames, &pieces, source.duration_s, fps, audio))
+    let file = media::below(root, &job.key).ok_or(Error::Invalid("job.original.gone"))?;
+    let file = media::in_bin_if_gone(root, &job.key, file);
+    let (frames, audio) = read(&file, &spans).map_err(|e| match e.kind() {
+        io::ErrorKind::NotFound => Error::Invalid("ffmpeg.path.missing"),
+        _ if !file.exists() => Error::Invalid("job.original.gone"),
+        _ => Error::Invalid("job.original.unreadable"),
+    })?;
+
+    let pieces = align(&frames, &pieces, source.duration_s, fps, audio)
         .ok_or(Error::Invalid("job.original.unreadable"))?;
 
     Ok(Compare {
@@ -134,6 +140,7 @@ fn segment(kept: &[f64], length: f64, audio: bool) -> f64 {
 mod tests {
     use super::*;
     use crate::db;
+    use crate::ffmpeg;
     use crate::review::{self, ClipInput};
     use std::cell::RefCell;
 
@@ -321,8 +328,8 @@ mod tests {
     }
 
     // Frames every 100th of a second over 60 s.
-    fn even(_: &Path, _: &[(f64, f64)]) -> Option<(FrameTimes, bool)> {
-        Some((frames(0.0, (0..6000).map(|i| f64::from(i) / 100.0)), false))
+    fn even(_: &Path, _: &[(f64, f64)]) -> io::Result<(FrameTimes, bool)> {
+        Ok((frames(0.0, (0..6000).map(|i| f64::from(i) / 100.0)), false))
     }
 
     #[test]
@@ -375,16 +382,36 @@ mod tests {
     }
 
     #[test]
-    fn an_original_whose_frame_times_cant_be_read_is_refused() {
+    fn an_original_whose_frame_times_cant_be_read_is_refused_with_the_reason() {
+        let root = tempfile::tempdir().unwrap();
         let conn = done(&[(10.0, 35.0)]);
-        let lib = Path::new("lib");
+        let failed = |_: &Path, _: &[(f64, f64)]| Err(io::Error::other("ffprobe: invalid data"));
 
-        let unread = compare(&conn, lib, 1, |_, _| None);
+        let gone = compare(&conn, root.path(), 1, failed);
+        assert_eq!(code(gone), "job.original.gone");
+
+        let file = root.path().join(KEY);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, b"not a video").unwrap();
+        let unread = compare(&conn, root.path(), 1, failed);
         assert_eq!(code(unread), "job.original.unreadable");
 
         // Read, but with no frame at or after the piece's start.
-        let short = compare(&conn, lib, 1, |_, _| Some((frames(0.0, [1.0]), false)));
+        let short = compare(&conn, root.path(), 1, |_, _| {
+            Ok((frames(0.0, [1.0]), false))
+        });
         assert_eq!(code(short), "job.original.unreadable");
+    }
+
+    #[test]
+    fn a_missing_ffmpeg_is_named_even_when_the_original_is_gone_too() {
+        let conn = done(&[(10.0, 35.0)]);
+        let absent =
+            |_: &Path, _: &[(f64, f64)]| Err(ffmpeg::not_installed(io::ErrorKind::NotFound.into()));
+
+        let found = compare(&conn, Path::new("lib"), 1, absent);
+
+        assert_eq!(code(found), "ffmpeg.path.missing");
     }
 
     #[test]

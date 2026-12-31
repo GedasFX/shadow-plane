@@ -111,6 +111,16 @@ test("opened toggled on, it asks at once and shows the original", async () => {
   expect(calls).toContain("compare");
 });
 
+test("a refused compare says why in plain words", async () => {
+  mockIPC(() => Promise.reject("ffmpeg.path.missing"));
+
+  render(Compare, { row, compared: true, onclose: vi.fn() });
+
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "Couldn't compare: FFmpeg isn't installed or isn't on PATH",
+  );
+});
+
 test("a clip that can't be compared has no toggle and never asks", async () => {
   const { calls } = open(false, { original_size: null });
   await new Promise((done) => setTimeout(done));

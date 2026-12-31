@@ -5,6 +5,15 @@ const SLACK_FRAMES = 5;
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
+const REFUSALS: Record<string, string> = {
+  "ffmpeg.path.missing": "FFmpeg isn't installed or isn't on PATH",
+  "job.original.gone": "the original video is missing",
+  "job.original.unreadable": "the original video can't be read",
+};
+
+// Why a clip can't be compared, in words; an error without any shows as it is.
+export const refusal = (error: string) => REFUSALS[error] ?? error;
+
 // The frame a painted time belongs to, counting from the clip's first painted frame (`start`): a single
 // piece's file starts a little after 0, so frames are not k / fps.
 export const clipFrame = (t: number, fps: number, start: number) => Math.round((t - start) * fps);

@@ -1,7 +1,17 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { type Compare, clipUrl, compare, type HistoryRow, videoUrl } from "./api";
-  import { clipFrame, clipLength, drifted, fractionAt, joins, originalTime, seekTime, stepFrame } from "./compare";
+  import {
+    clipFrame,
+    clipLength,
+    drifted,
+    fractionAt,
+    joins,
+    originalTime,
+    refusal,
+    seekTime,
+    stepFrame,
+  } from "./compare";
   import { canCompare, gradeOf, scoresText, whenText } from "./history";
   import { withFrames } from "./timeline";
 
@@ -62,7 +72,7 @@
         found = data;
         follow(true);
       })
-      .catch((e) => (error = `Couldn't compare: ${e}`));
+      .catch((e) => (error = `Couldn't compare: ${refusal(String(e))}`));
   }
 
   // The frame on screen: `mediaTime` is what is painted, even while a seek is still settling.

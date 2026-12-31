@@ -191,10 +191,10 @@ async fn compare(app: tauri::AppHandle, id: i64) -> Result<compare::Compare, Str
             settings::get(&db.0.lock().unwrap(), settings::LIBRARY).map_err(|e| e.to_string())?;
         let root = root.ok_or("No library folder chosen yet")?;
         let read = |file: &Path, spans: &[(f64, f64)]| {
-            let times = ffmpeg::frame_times(file, spans).ok()?;
-            let streams = ffmpeg::streams(file).ok()?;
+            let times = ffmpeg::frame_times(file, spans)?;
+            let streams = ffmpeg::streams(file)?;
 
-            Some((times, streams.audio_tracks > 0))
+            Ok((times, streams.audio_tracks > 0))
         };
 
         let conn = db.0.lock().unwrap();
