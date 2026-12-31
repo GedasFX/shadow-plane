@@ -186,7 +186,8 @@ foot. It opens a list of hosts: Zipline (the server's name, or "Your own server"
 clip is too big for is dim and says so, with its limit.
 
 - Zipline without a sign-in asks for the server's address; Sign in opens the server's own login in a window of the app,
-  which closes by itself once the account's upload token is fetched. The upload then starts. `⋯` on the Zipline row:
+  which closes by itself once the account's upload token is fetched. The upload then starts. The token is
+  kept in Windows Credential Manager; a sign-in given up or failed leaves the last one working. `⋯` on the Zipline row:
   Change server, Sign out.
 - A **Shared** section, above the foot and only when it holds something: the upload, then the clip's links, newest first.
 - Uploading: the host, percent and time left, a thin green bar, cancel. At 100% it reads "Getting the link ready" until

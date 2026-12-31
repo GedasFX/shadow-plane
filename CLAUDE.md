@@ -23,7 +23,7 @@ Keep this file current. No changelog — git log is the history.
 | `src/lib/` | components (`Header`, `JobChip` (the chip and its popover: Done states, re-encode), `Library`, `GamesFilter`, `GamePicker` (the Review's game: known games from `games`, or a new name), `VideoClips` (a saved video's clips popover from the card's ✓, a line opens the clip in History; loads `video_clips` when it mounts), `History` (the screen, its side panel with compare, delete and its confirm; plays in the viewer, takes `shown` and `reveal` from the page; loads `history`, reloads on `queue-changed` and when `store.videos` is refreshed), `Compare` (the viewer over History: the clip from `clip/<id>`, and with its toggle on the original from `video/<key>` and the pieces from the `compare` command), `VideoCard`, `Review` with its `Player`, `Timeline` and `ClipColumn`, the right column); each tested beside it (`*.test.ts`) in happy-dom, Tauri mocked with `mockIPC` (`test-paint.ts` stands in for `requestVideoFrameCallback`) |
 | `src-tauri/` | the Rust app: `src/main.rs`; `capabilities/` (what the page may call) |
 | `src-tauri/src/db.rs`, `src-tauri/migrations/` | SQLite in the app's data folder; numbered migrations applied at start |
-| `src-tauri/src/settings.rs` | the `setting` table: the library folder |
+| `src-tauri/src/settings.rs` | the `setting` table: the library folder, the Zipline server's address |
 | `src-tauri/src/library.rs` | the scan: the library's `.mp4` files into the `source` index, probing only new and changed files and storing each as it is probed; a video's game folder (`Misc` outside any); `_Bin`'s files are indexed too, flagged `binned`, under the key they had before the move |
 | `src-tauri/src/jobs.rs` | the `job` table: one job per saved clip, queued by `review::save`; the queue for the popover, remove (pending becomes cancelled), a done job's file path (for `play`), `reencode` (a done job back in line), `delete` (a done job's file removed, the job marked deleted) and the worker's claim and finish |
 | `src-tauri/src/history.rs` | the History data: `list` one row per done or failed job and a re-encode in the queue (its job, the original's size and whether it is binned, the clip's size read from the file, scores, the band it was graded against), `of_video` a video's clips for the Library (any job but a cancelled one, in clip order; the `video_clips` command) and `show_args` for `show_in_folder` (Explorer's `/select,` arguments, the file checked below the library folder) |
@@ -38,6 +38,7 @@ Keep this file current. No changelog — git log is the history.
 | `src-tauri/src/vmaf.rs` | the VMAF pass: `args` scores an output against its source cut by the encode's pieces (same `fps`, frames paired by index; libvmaf on the logical processors, at most 16; the log is a bare file name, ffmpeg runs in the stage folder), `parse` the log into mean, 1% low and frame count, `suspect` the misalignment guards |
 | `src-tauri/src/worker.rs` | the queue's worker thread, started at launch: claims pending jobs in position order, one at a time (encode, probe, decode check, VMAF pass and its measurement, copy into `_Processed`, then `bin` when all the video's jobs are done; a re-encode takes its next setting and replaces its file at the same path); pause, resume, cancel; the `queue-changed` and `job-progress` events. Reaches ffmpeg through the `Tools` trait, so tests use a fake |
 | `src-tauri/src/media.rs` | the `media` protocol: a library video in byte ranges (only below the library folder; a binned video is found in `_Bin`) and its thumbnail, made by ffmpeg and cached by key, size and modified time; the page's URLs are `convertFileSrc("video/" + key, "media")` and `"thumb/" + key`; `clip/<job id>` is a done job's file in byte ranges and `clip-thumb/<job id>` the same as a thumbnail, cached by the id (404 with no file, or for a deleted job) |
+| `src-tauri/src/zipline.rs` | the Zipline sign-in: the server's own login in the `signin` window, its cookies exchanged for the account's upload token, kept in Windows Credential Manager (`Tokens`, a fake in tests) |
 | `src-tauri/tauri.conf.json` | the window; the per-user NSIS installer; the updater (public key, GitHub's `latest.json`) |
 | `.github/workflows/release.yml` | a `v*` tag publishes the release; a manual run builds without publishing |
 | `scripts/win.sh` | from WSL, the Rust side with the Windows toolchain: `fmt`, `check`, `test`, `build` |
@@ -58,6 +59,8 @@ release at launch and update themselves.
 
 - The page reaches Rust only through Tauri commands, events and the `media` protocol: no local
   server, no port.
+- `capabilities/default.json` names `main` alone: the `signin` window shows a remote page, which must
+  reach no command. The `media` protocol answers `main` alone too.
 - The updater signing key (Actions secrets `TAURI_SIGNING_PRIVATE_KEY` and its password) never
   changes: installed copies refuse a release signed with any other key. A backup is kept outside the
   repo.

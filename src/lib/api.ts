@@ -95,6 +95,9 @@ export type Compare = { key: string; fps: number; pieces: Aligned[] };
 
 export type Scan = { sources: number; unreadable: number };
 
+// The Zipline server (null before the first sign-in) and whether its upload token is stored.
+export type Zipline = { server: string | null; signed_in: boolean };
+
 // Errors reject with a string: a house code (<entity>.<property>.<rule>) or a message.
 export const update = () => invoke<void>("update");
 export const library = () => invoke<string | null>("library");
@@ -133,6 +136,13 @@ export const videoClips = (key: string) => invoke<HistoryRow[]>("video_clips", {
 export const compare = (id: number) => invoke<Compare>("compare", { id });
 // Explorer, with the job's file selected.
 export const showInFolder = (id: number) => invoke<void>("show_in_folder", { id });
+
+export const zipline = () => invoke<Zipline>("zipline");
+// Opens the server's own login in a window; true once signed in, false when the user closes it. Rejects
+// with zipline.server.invalid, or zipline.sign_in.open while that window is open.
+export const ziplineSignIn = (server: string) => invoke<boolean>("zipline_sign_in", { server });
+// Forgets the token; the address stays.
+export const ziplineSignOut = () => invoke<void>("zipline_sign_out");
 
 // The `media` protocol. The thumbnail is a 320 px JPEG made on first request, one ffmpeg at a time:
 // load grids lazily.
