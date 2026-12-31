@@ -40,7 +40,8 @@ pub struct Progress {
     pub phase: Phase,
     pub done_s: f64,
     pub kept_s: f64,
-    // From the phase's own rate, paused time left out; None until there is a rate.
+    // From the phase's own rate, paused time left out; None until there is a rate, and in a pass that
+    // another follows, whose length it can't tell.
     pub left_s: Option<f64>,
 }
 
@@ -205,8 +206,8 @@ impl Tracker {
         let done_s = done_s.min(self.kept_s);
         let paused = self.paused_total + self.paused_since.map_or(Duration::ZERO, |s| now - s);
         let active_s = (now - self.started).saturating_sub(paused).as_secs_f64();
-        let left_s =
-            (done_s > 0.0 && active_s > 0.0).then(|| (self.kept_s - done_s) / (done_s / active_s));
+        let left_s = (self.span.1 == 1.0 && done_s > 0.0 && active_s > 0.0)
+            .then(|| (self.kept_s - done_s) / (done_s / active_s));
 
         Some(Progress {
             id: self.id,
@@ -1897,6 +1898,17 @@ mod tests {
         let later = tracker.sample(at(70000), 20.0).unwrap();
         assert_eq!(later.left_s, Some(40.0));
         assert_eq!(tracker.sample(at(80000), 150.0).unwrap().done_s, 100.0);
+    }
+
+    #[test]
+    fn only_the_last_pass_of_a_phase_tells_the_time_left() {
+        let t0 = Instant::now();
+        let at = t0 + Duration::from_secs(5);
+        let mut decode = Tracker::new(1, Phase::Check, 100.0, (0.0, DECODE_SHARE), t0);
+        let mut vmaf = Tracker::new(1, Phase::Check, 100.0, (DECODE_SHARE, 1.0), t0);
+
+        assert_eq!(decode.sample(at, 10.0).unwrap().left_s, None);
+        assert_eq!(vmaf.sample(at, 10.0).unwrap().left_s, Some(45.0));
     }
 
     #[cfg(windows)]
