@@ -178,6 +178,25 @@ reading Deleted, with nothing to play.
   `start + k / fps` and is sought at its middle. A single piece's file starts a little after 0.
   The popover's Done rows keep their play, opening the default video player.
 
+## Share
+
+From History's side panel, for a done clip with its file (canvas row Q). Share is the first button at the panel's
+foot. It opens a list of hosts: Zipline (the server's name, or "Your own server" before the first sign-in), Catbox
+("No expiry date") and Litterbox ("Deleted after", with 1, 12, 24 or 72 hours beside it, 24 unless picked). A host the
+clip is too big for is dim and says so, with its limit.
+
+- Zipline without a sign-in asks for the server's address; Sign in opens the server's own login in a window of the app,
+  which closes by itself once the account's upload token is fetched. The upload then starts. `⋯` on the Zipline row:
+  Change server, Sign out.
+- A **Shared** section, above the foot and only when it holds something: the upload, then the clip's links, newest first.
+- Uploading: the host, percent and time left, a thin green bar, cancel. At 100% it reads "Getting the link ready" until
+  the link opens, since Zipline answers before it has joined a file sent in parts; only then is the link copied, its
+  copy icon a green check.
+- One upload at a time, beside the encodes; the next clip's reads "Waiting". Closing the app drops them; a new try starts
+  from zero.
+- Failed: the reason in red, Try again and Remove. A refused token: "You were signed out", Sign in again.
+- A link stays when its clip is encoded again or deleted: the host keeps the old file. An expired Litterbox link goes.
+
 ## Which stage builds what
 
 | Stage | Adds |
@@ -185,4 +204,5 @@ reading Deleted, with nothing to play.
 | 3 Review | the Review screen with one or more pieces from one video, Discard and Save; the tabs, Library screen and `‹ ›` |
 | 4 Encode | the job chip, its popover, the progress line |
 | 6 History | the History screen, its panel and actions, compare; a saved video's clips in the Library |
+| 7 Share | the Share menu and the panel's Shared section |
 | 8 Joins | transitions, inserting a saved clip, pieces from other videos (a migration: transitions per join) |
