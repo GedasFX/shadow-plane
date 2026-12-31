@@ -171,8 +171,8 @@ reading Deleted, with nothing to play.
   exact when paused or on pause (it goes to the frame where playback stopped), resynced past five frames of drift while playing. A frame counts as soon as it is painted, even while its seek is still settling. The original's frame is the one the encode took,
   on ffmpeg's own grid (laid from the cut; a join starts where the pieces before it end, their audio counted),
   computed from the original's frame times; an original whose times can't be read isn't compared.
-- The clip's frames are counted from its first painted frame (`mediaTime` of the frame the load's own seek to 0 paints;
-  the controls and keys wait for it, about 100 ms): frame `k` paints at
+- The clip's frames are counted from its first painted frame (`mediaTime` of the first frame the load paints, with no seek;
+  the controls and keys wait for it): frame `k` paints at
   `start + k / fps` and is sought at its middle. A single piece's file starts a little after 0.
   The popover's Done rows keep their play, opening the default video player.
 

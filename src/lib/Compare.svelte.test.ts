@@ -71,7 +71,6 @@ function open(compared = false, extra: Partial<HistoryRow> = {}) {
 async function opened(compared = true) {
   const view = open(compared);
   if (compared) await screen.findByRole("slider");
-  await fireEvent(view.videos()[0], new Event("loadeddata"));
   await paint(view.videos()[0], START);
 
   return view;
@@ -149,30 +148,30 @@ test("frames count from the first painted frame, not from 0", async () => {
   expect(videos()[1].currentTime).toBeCloseTo(12.517495, 4);
 });
 
-test("until the first frame is known, nothing moves, and only the load's own seek sets it", async () => {
+test("until the first frame paints, nothing moves, and loading makes no seek of its own", async () => {
   const { videos } = open(true);
   await screen.findByRole("slider");
   const clip = videos()[0];
   const play = vi.spyOn(clip, "play");
+  const sought = vi.spyOn(clip, "currentTime", "set");
+  const forward = screen.getByRole("button", { name: "Forward a frame" }) as HTMLButtonElement;
 
-  // A paint before the load's seek, then a step, Space and the bar: none counts or moves
-  await paint(clip, 5);
-  await fireEvent.click(screen.getByRole("button", { name: "Forward a frame" }));
+  // A step, Space and loading: none moves the clip
+  expect(forward.disabled).toBe(true);
   await fireEvent.keyDown(window, { key: "ArrowRight" });
   await fireEvent.keyDown(window, { key: " " });
-  expect(clip.currentTime).toBe(0);
-  expect(play).not.toHaveBeenCalled();
-  expect(screen.getByLabelText("Time").textContent).toBe("0:00.00 / 0:08.00");
-
-  // The load's seek paints frame 0 at 0.016: that is the start
   await fireEvent(clip, new Event("loadeddata"));
-  expect(clip.currentTime).toBe(0);
+  expect(sought).not.toHaveBeenCalled();
+  expect(play).not.toHaveBeenCalled();
+
+  // The first paint, 16 ms in, is frame 0
   await paint(clip, 0.016);
+  expect(forward.disabled).toBe(false);
   await fireEvent.keyDown(window, { key: "ArrowRight" });
   // Frame 1's middle: 0.016 + 1.5 / 60
-  expect(clip.currentTime).toBeCloseTo(0.041, 4);
+  expect(sought).toHaveBeenLastCalledWith(expect.closeTo(0.041, 4));
 
-  // A paint from that user seek is frame 1, not a new start
+  // A later paint is a frame, not a new start
   await paint(clip, 0.016 + 1 / 60);
   expect(screen.getByLabelText("Time").textContent).toBe("0:00.01 / 0:08.00");
 });

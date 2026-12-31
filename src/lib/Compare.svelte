@@ -23,9 +23,8 @@
   let at = $state(0.5);
   let aspect = $state("16 / 9");
   let asked = false;
-  // The time of the first painted frame, known once the load's probe seek has painted; nothing moves before.
+  // The time of the first painted frame, which the load paints itself; nothing moves before it.
   let start = $state<number>();
-  let probing = false;
   // The frame last asked for, so a held arrow key steps on before the picture catches up.
   let aimed = 0;
 
@@ -39,10 +38,6 @@
     let id = 0;
     const watch = () => {
       id = clip.requestVideoFrameCallback((_, meta) => {
-        if (probing) {
-          probing = false;
-          start = meta.mediaTime;
-        }
         shown(meta.mediaTime);
         watch();
       });
@@ -70,16 +65,9 @@
       .catch((e) => (error = `Couldn't compare: ${e}`));
   }
 
-  // A seek always paints a frame, even paused: the one for this seek is the clip's first.
-  function probe() {
-    probing = true;
-    clip.currentTime = 0;
-  }
-
   // The frame on screen: `mediaTime` is what is painted, even while a seek is still settling.
   function shown(mediaTime: number) {
-    if (start === undefined) return;
-
+    start ??= mediaTime;
     frame = Math.max(0, clipFrame(mediaTime, fps, start));
     aimed = frame;
     follow(clip.paused);
@@ -244,7 +232,6 @@
         src={clipUrl(row.id)}
         preload="auto"
         onloadedmetadata={sized}
-        onloadeddata={probe}
         onplay={() => (playing = true)}
         onpause={settle}
       ></video>
