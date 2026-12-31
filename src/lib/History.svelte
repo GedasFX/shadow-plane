@@ -22,6 +22,7 @@
     whenText,
   } from "./history";
   import { AGAIN, encodingAgain } from "./jobs";
+  import { store } from "./videos.svelte";
   import { fileName, formatLength } from "./library";
 
   let rows = $state<HistoryRow[]>([]);
@@ -43,12 +44,19 @@
   const viewed = $derived(rows.find((r) => r.id === viewing?.id));
   const name = (r: HistoryRow) => r.title || r.file_name;
 
+  let loads = 0;
+
+  // Loads can overlap during a scan: only the latest one's answer counts.
   async function load() {
+    const turn = ++loads;
     try {
-      rows = await history();
+      const latest = await history();
+      if (turn !== loads) return;
+
+      rows = latest;
       error = "";
     } catch (e) {
-      error = `Couldn't load history: ${e}`;
+      if (turn === loads) error = `Couldn't load history: ${e}`;
     }
   }
 
@@ -86,10 +94,15 @@
     tick().then(() => root.querySelector(`[data-id="${id}"]`)?.scrollIntoView?.({ block: "center" }));
   });
 
+  // A scan changes which originals are there, so a refreshed index loads the rows again.
+  $effect(() => {
+    void store.videos;
+    load();
+  });
+
   onMount(() => {
     const following = listen(QUEUE_CHANGED, load);
     following.catch(console.error);
-    load();
 
     return () => {
       following.then((stop) => stop()).catch(() => {});

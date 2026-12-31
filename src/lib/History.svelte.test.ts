@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { HistoryRow } from "./api";
 import History from "./History.svelte";
 import { mockVideoFrames } from "./test-paint";
+import { store } from "./videos.svelte";
 
 beforeEach(() => {
   mockConvertFileSrc("windows");
@@ -14,6 +15,7 @@ afterEach(async () => {
   cleanup();
   await new Promise((done) => setTimeout(done));
   clearMocks();
+  store.videos = [];
 });
 
 const today = (hour: number, minute = 0) => {
@@ -270,6 +272,19 @@ test("the list reloads on queue-changed and the picked clip stays picked", async
 
   await screen.findByRole("button", { name: "Details: Brand new" });
   expect(screen.getByRole("complementary", { name: "I Dodged the roll" })).toBeTruthy();
+});
+
+test("a scan that brings an original back brings back the compare button", async () => {
+  let original: number | null = null;
+  app(() => [row(1, { title: "Photo finish", original_size: original })]);
+  render(History);
+  await fireEvent.click(await screen.findByRole("button", { name: /Photo finish/ }));
+  expect(screen.queryByRole("button", { name: "Compare with the original" })).toBeNull();
+
+  original = 1.1e9;
+  store.videos = [];
+
+  expect(await screen.findByRole("button", { name: "Compare with the original" })).toBeTruthy();
 });
 
 test("with no clips it says so", async () => {
