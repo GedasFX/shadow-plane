@@ -25,7 +25,7 @@ mod zipline;
 use rusqlite::Connection;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use tauri::{Emitter, Manager, State};
+use tauri::{Emitter, Manager, State, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_updater::UpdaterExt;
@@ -342,6 +342,11 @@ fn main() {
                 };
                 responder.respond(media::respond(root, cache, &request, ffmpeg::frame, output));
             });
+        })
+        .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, WindowEvent::Destroyed) {
+                zipline::close_sign_in(window.app_handle());
+            }
         })
         .setup(|app| {
             let dir = app.path().app_data_dir()?;

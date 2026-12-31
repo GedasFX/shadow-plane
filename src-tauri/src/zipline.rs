@@ -119,6 +119,13 @@ fn fetch_token(client: &Client, server: &str, cookies: &str) -> Option<String> {
 #[derive(Default)]
 pub struct SigningIn(Mutex<()>);
 
+// The login window goes with the app: left open, it keeps the app running behind it.
+pub fn close_sign_in(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(WINDOW) {
+        let _ = window.destroy();
+    }
+}
+
 // Opens the server's own login in a window; true once its token is stored, false when the user closes
 // it. Blocks until then, and never on the main thread: reading cookies there deadlocks on Windows.
 pub fn sign_in(app: &AppHandle, db: &Mutex<Connection>, typed: &str) -> Result<bool, String> {
