@@ -65,7 +65,8 @@ fn mp4s(root: &Path) -> io::Result<Vec<File>> {
     walk(root, root, false, &mut files)?;
 
     let bin = root.join(bin::FOLDER);
-    if bin.is_dir() {
+    // An unreadable _Bin is an error, never an empty one: its videos would leave the index.
+    if bin.try_exists()? {
         let mut binned = Vec::new();
         walk(&bin, &bin, true, &mut binned)?;
         let in_place: HashSet<_> = files.iter().map(|f| f.key.clone()).collect();
@@ -446,6 +447,19 @@ mod tests {
         scan(&db, root.path(), unreadable).unwrap();
 
         assert!(paths(&db).is_empty());
+    }
+
+    #[test]
+    fn a_bin_that_cannot_be_read_fails_the_scan_and_keeps_the_index() {
+        let root = library(&["PEAK/a.mp4", "_Bin/PEAK/b.mp4"]);
+        let db = Mutex::new(db::memory());
+        scan(&db, root.path(), probe).unwrap();
+        fs::remove_dir_all(root.path().join("_Bin")).unwrap();
+        write(&root, "_Bin", b"not a folder");
+
+        assert!(scan(&db, root.path(), probe).is_err());
+
+        assert_eq!(paths(&db), ["PEAK/a.mp4", "PEAK/b.mp4"]);
     }
 
     #[test]
