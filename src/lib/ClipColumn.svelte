@@ -1,5 +1,6 @@
 <script lang="ts">
   import { type Clip, keptLength, type Meta, remove, reorder, select, split } from "./clip";
+  import GamePicker from "./GamePicker.svelte";
   import { formatLength, formatTenths } from "./library";
 
   type Props = {
@@ -89,7 +90,7 @@
       </button>
     </div>
     <input class="title" aria-label="Title" placeholder="Title" aria-invalid={missing} bind:value={meta.title} />
-    <input class="game" aria-label="Game" class:amber={meta.game === "Base Profile"} bind:value={meta.game} />
+    <GamePicker bind:game={meta.game} />
 
     <ol>
       {#each clip.pieces as piece, i (i)}
@@ -289,32 +290,19 @@
     color: var(--green-light);
   }
 
-  .title,
-  .game {
+  .title {
     box-sizing: border-box;
     width: 100%;
     padding: 9px 10px;
     border: 1px solid var(--line);
     border-radius: 6px;
     background: var(--bg);
-  }
-
-  .title {
     font-size: 16px;
     font-weight: 600;
   }
 
   .title[aria-invalid="true"] {
     border-color: var(--red);
-  }
-
-  .game {
-    font-size: 13px;
-  }
-
-  .game.amber {
-    border-color: var(--amber);
-    color: var(--amber);
   }
 
   ol {

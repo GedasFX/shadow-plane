@@ -68,6 +68,11 @@ fn videos(db: State<Db>) -> Result<Vec<review::Video>, String> {
 }
 
 #[tauri::command]
+fn games(db: State<Db>) -> Result<Vec<String>, String> {
+    review::games(&db.0.lock().unwrap()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn video(db: State<Db>, key: String) -> Result<Option<review::VideoDetail>, String> {
     review::detail(&db.0.lock().unwrap(), &key).map_err(|e| e.to_string())
 }
@@ -339,6 +344,7 @@ fn main() {
             choose_library,
             scan,
             videos,
+            games,
             video,
             clip_file_name,
             save,

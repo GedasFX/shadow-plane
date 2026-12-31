@@ -238,12 +238,25 @@ async function fill(title = "Ramp") {
 }
 
 test("the game starts as the video's folder, amber for Base Profile", async () => {
-  await open();
-  expect((screen.getByLabelText("Game") as HTMLInputElement).value).toBe("PEAK");
-  expect(screen.getByLabelText("Game").classList.contains("amber")).toBe(false);
+  await open({ games: () => ["Base Profile", "PEAK"] });
+  const game = screen.getByRole("button", { name: "Game: PEAK" });
+  expect(game.classList.contains("amber")).toBe(false);
 
-  await fireEvent.input(screen.getByLabelText("Game"), { target: { value: "Base Profile" } });
-  expect(screen.getByLabelText("Game").classList.contains("amber")).toBe(true);
+  await fireEvent.click(game);
+  await fireEvent.click(await screen.findByRole("option", { name: "Base Profile" }));
+  expect(screen.getByRole("button", { name: "Game: Base Profile" }).classList.contains("amber")).toBe(true);
+});
+
+test("a game picked for the clip is saved with it", async () => {
+  const save = vi.fn();
+  await open({ save, games: () => ["Make Way", "PEAK"], videos: () => [] });
+  await fireEvent.click(screen.getByRole("button", { name: "Game: PEAK" }));
+  await fireEvent.click(await screen.findByRole("option", { name: "Make Way" }));
+  await fill();
+  await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+  await vi.waitFor(() => expect(save).toHaveBeenCalled());
+  expect(save.mock.calls[0][0].clip.game).toBe("Make Way");
 });
 
 test("the file name follows the fields, after a pause", async () => {

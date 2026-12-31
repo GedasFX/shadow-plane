@@ -102,6 +102,8 @@ export const library = () => invoke<string | null>("library");
 export const chooseLibrary = () => invoke<string | null>("choose_library");
 export const scan = () => invoke<Scan>("scan");
 export const videos = () => invoke<Video[]>("videos");
+// Every game a clip can be filed under, A-Z: the library's folders and the names given to saved clips.
+export const games = () => invoke<string[]>("games");
 // null when the key is not in the index.
 export const video = (key: string) => invoke<VideoDetail | null>("video", { key });
 export const clipFileName = (key: string, clip: ClipInput) => invoke<string>("clip_file_name", { key, clip });

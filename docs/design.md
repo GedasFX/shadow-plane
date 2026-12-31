@@ -121,7 +121,8 @@ it; one is open at a time.
 - Keys, in tooltips only: Space play/pause, Left and Right a frame, I Start here, O End here.
 - **Right column**, always shown, top to bottom:
   1. the clip's length, Great, Best;
-  2. title (required: Save without one marks it red), game (amber when the folder is Base Profile);
+  2. title (required: Save without one marks it red), game, picked from the known ones or
+     added by typing a new name (amber when it is Base Profile);
   3. the pieces, one row each (start → end, length); `⋯` on hover: Split (halves the piece; adjust
      the ends by hand) and Remove (two pieces or more); drag to reorder;
   4. between two pieces a `+`: Crossfade, Fade to black (with a length), or insert a clip; nothing

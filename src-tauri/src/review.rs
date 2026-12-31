@@ -126,6 +126,24 @@ pub fn videos(conn: &Connection) -> rusqlite::Result<Vec<Video>> {
     rows.collect()
 }
 
+// The names a clip's game is picked from: the library's folders and the saved clips' own. Names that
+// differ only in case are one, since Windows keeps them in one folder.
+pub fn games(conn: &Connection) -> rusqlite::Result<Vec<String>> {
+    let mut rows = conn.prepare("SELECT path FROM source ORDER BY path")?;
+    let folders = rows.query_map([], |row| Ok(library::game(&row.get::<_, String>(0)?)))?;
+    let mut names = folders.collect::<rusqlite::Result<Vec<_>>>()?;
+
+    let mut rows = conn.prepare("SELECT DISTINCT game FROM clip WHERE game != '' ORDER BY id")?;
+    let saved = rows.query_map([], |row| row.get(0))?;
+    names.extend(saved.collect::<rusqlite::Result<Vec<String>>>()?);
+
+    // The sort is stable, so of two spellings the folder's stays.
+    names.sort_by_key(|name| name.to_lowercase());
+    names.dedup_by_key(|name| name.to_lowercase());
+
+    Ok(names)
+}
+
 // None when the key is not in the index.
 pub fn detail(conn: &Connection, key: &str) -> rusqlite::Result<Option<VideoDetail>> {
     let found = conn
@@ -348,6 +366,18 @@ mod tests {
             (list[1].game.as_str(), &list[1].status),
             ("Misc", &Status::Discarded)
         );
+    }
+
+    #[test]
+    fn the_games_are_the_folders_and_the_clips_own_each_once_whatever_its_case() {
+        let mut conn = library();
+        for game in ["peak", "Animal Well"] {
+            let mut named = clip("A", &[(1.0, 3.0)]);
+            named.game = game.into();
+            save(&mut conn, PEAK, &named, NOW).unwrap();
+        }
+
+        assert_eq!(games(&conn).unwrap(), ["Animal Well", "Misc", "PEAK"]);
     }
 
     #[test]
