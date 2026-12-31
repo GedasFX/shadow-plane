@@ -71,11 +71,11 @@ pub fn args(source: &Source, pieces: &[Piece], output: &Path, log: &str) -> Vec<
     match pieces {
         [_] => chains.push(format!("[1:v]{same}[r]")),
         _ => {
-            for k in 1..=pieces.len() {
-                chains.push(format!("[{k}:v]setpts=PTS-STARTPTS[q{k}]"));
+            chains.extend(encode_args::join(1, pieces.len(), source.audio_tracks));
+            chains.push(format!("[vc]{same}[r]"));
+            for t in 0..source.audio_tracks {
+                chains.push(format!("[ac{t}]anullsink"));
             }
-            let pads: String = (1..=pieces.len()).map(|k| format!("[q{k}]")).collect();
-            chains.push(format!("{pads}concat=n={}:v=1:a=0,{same}[r]", pieces.len()));
         }
     }
     chains.push(format!(
@@ -163,7 +163,7 @@ mod tests {
     }
 
     #[test]
-    fn several_pieces_are_separate_inputs_joined_before_the_rate_is_set() {
+    fn several_pieces_are_joined_with_their_audio_as_the_encode_joins_them() {
         let path = Path::new("in.mp4");
 
         let got = line(
@@ -173,8 +173,11 @@ mod tests {
 
         let expected = format!(
             "-v error -i out.mp4 -ss 1 -t 2 -i in.mp4 -ss 10 -t 4.5 -i in.mp4 -filter_complex \
-            [0:v]{SAME}[d];[1:v]setpts=PTS-STARTPTS[q1];[2:v]setpts=PTS-STARTPTS[q2];\
-            [q1][q2]concat=n=2:v=1:a=0,{SAME}[r];[d][r]libvmaf="
+            [0:v]{SAME}[d];[1:v]setpts=PTS-STARTPTS[v1];[1:a:0]asetpts=PTS-STARTPTS[a1_0];\
+            [1:a:1]asetpts=PTS-STARTPTS[a1_1];[2:v]setpts=PTS-STARTPTS[v2];\
+            [2:a:0]asetpts=PTS-STARTPTS[a2_0];[2:a:1]asetpts=PTS-STARTPTS[a2_1];\
+            [v1][a1_0][a1_1][v2][a2_0][a2_1]concat=n=2:v=1:a=2[vc][ac0][ac1];\
+            [vc]{SAME}[r];[ac0]anullsink;[ac1]anullsink;[d][r]libvmaf="
         );
         assert!(got.starts_with(&expected), "{got}");
     }
@@ -305,7 +308,8 @@ mod tests {
         let mut make = Command::new("ffmpeg");
         make.args(["-v", "error", "-y", "-f", "lavfi", "-i"])
             .arg("testsrc2=size=321x181:rate=30:duration=4")
-            .args(["-c:v", "mpeg4", "-pix_fmt", "yuv420p"])
+            .args(["-f", "lavfi", "-i", "sine=duration=4"])
+            .args(["-c:v", "mpeg4", "-pix_fmt", "yuv420p", "-c:a", "aac"])
             .arg(&file);
         assert!(ffmpeg::run(make).unwrap().status.success());
         let probe = ffmpeg::probe(&file).unwrap().unwrap();
@@ -315,7 +319,7 @@ mod tests {
             width: probe.width,
             height: probe.height,
             fps: probe.fps,
-            audio_tracks: 0,
+            audio_tracks: 1,
             colour: Colour::default(),
         };
         let pieces = [piece(0.2, 1.2), piece(2.0, 3.5)];

@@ -89,6 +89,28 @@ pub fn cut(piece: &Piece) -> [String; 4] {
     ]
 }
 
+// The filters joining `count` inputs from input `first` on, into [vc] and one [ac<track>] per track.
+// The audio decides where a joined piece ends, so the VMAF reference joins it too.
+pub fn join(first: usize, count: usize, tracks: usize) -> Vec<String> {
+    let mut chains = Vec::new();
+    let mut pads = String::new();
+    for k in first..first + count {
+        chains.push(format!("[{k}:v]setpts=PTS-STARTPTS[v{k}]"));
+        pads.push_str(&format!("[v{k}]"));
+        for t in 0..tracks {
+            chains.push(format!("[{k}:a:{t}]asetpts=PTS-STARTPTS[a{k}_{t}]"));
+            pads.push_str(&format!("[a{k}_{t}]"));
+        }
+    }
+
+    let audio_out: String = (0..tracks).map(|t| format!("[ac{t}]")).collect();
+    chains.push(format!(
+        "{pads}concat=n={count}:v=1:a={tracks}[vc]{audio_out}"
+    ));
+
+    chains
+}
+
 // The ffmpeg arguments for one clip; `pieces` come from `normalise`.
 pub fn args(source: &Source, pieces: &[Piece], crf: u32, output: &Path) -> Vec<OsString> {
     let mut args: Vec<OsString> = Vec::new();
@@ -116,28 +138,11 @@ pub fn args(source: &Source, pieces: &[Piece], crf: u32, output: &Path) -> Vec<O
         }
         push(&mut args, &["-vf", &tail]);
     } else {
-        let mut chains = Vec::new();
-        for (k, piece) in pieces.iter().enumerate() {
+        for piece in pieces {
             args.extend(cut(piece).map(OsString::from));
             args.extend(["-i".into(), source.path.into()]);
-            chains.push(format!("[{k}:v]setpts=PTS-STARTPTS[v{k}]"));
-            for t in 0..tracks {
-                chains.push(format!("[{k}:a:{t}]asetpts=PTS-STARTPTS[a{k}_{t}]"));
-            }
         }
-
-        // concat wants each piece's video, then its audio tracks, grouped.
-        let pads: String = (0..pieces.len())
-            .map(|k| {
-                let audio: String = (0..tracks).map(|t| format!("[a{k}_{t}]")).collect();
-                format!("[v{k}]{audio}")
-            })
-            .collect();
-        let audio_out: String = (0..tracks).map(|t| format!("[ac{t}]")).collect();
-        chains.push(format!(
-            "{pads}concat=n={}:v=1:a={tracks}[vc]{audio_out}",
-            pieces.len()
-        ));
+        let mut chains = join(0, pieces.len(), tracks);
         chains.push(format!("[vc]{tail}[vo]"));
 
         push(
