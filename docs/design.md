@@ -166,7 +166,7 @@ reading Deleted, with nothing to play.
   that can be compared: a done clip with its file and an original still in the index. The panel's compare button
   opens the viewer with the toggle on. `compare` is asked when the viewer opens, for a clip that can be compared, so stepping uses the encode's fps; the toggle then shows the original at once. A clip that can't be compared steps on 60 fps.
 - The wipe is one picture with the clip left of a divider and the original right of it, at the same moment (clip
-  frames mapped back through its pieces); dragging anywhere on the picture moves the divider. No side by side, no
+  frames mapped back through its pieces); dragging anywhere on the picture moves the divider, and only then has it the drag cursor. No side by side, no
   zoom. The clip is the master and plays its sound; the original, muted, follows the frame the clip has painted:
   exact when paused or on pause (it goes to the frame where playback stopped), resynced past five frames of drift while playing. A frame counts as soon as it is painted, even while its seek is still settling. The original's frame is the one the encode took,
   on ffmpeg's own grid (laid from the cut; a join starts where the pieces before it end, their audio counted),

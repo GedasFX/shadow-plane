@@ -232,6 +232,7 @@
     <!-- The pointer is the divider's only input: dragging anywhere moves it, so no aiming at a line. -->
     <div
       class="picture"
+      class:wiping={found && comparing}
       role="presentation"
       style="aspect-ratio: {aspect}"
       onpointerdown={(e) => found && comparing && drag(e, moveDivider)}
@@ -469,7 +470,6 @@
     overflow: hidden;
     border-radius: 6px;
     background: #000;
-    cursor: ew-resize;
     touch-action: none;
   }
 
@@ -564,6 +564,10 @@
     padding: 0 8px;
     font-size: 12px;
     white-space: nowrap;
+  }
+
+  .wiping {
+    cursor: ew-resize;
   }
 
   .bar {
