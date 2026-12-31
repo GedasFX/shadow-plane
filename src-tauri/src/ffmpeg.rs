@@ -143,18 +143,42 @@ pub fn frame(video: &Path, jpeg: &Path) -> io::Result<()> {
     Ok(())
 }
 
-// The presentation time of the first video packet at or after `t`: the frame an encode's `-ss t` keeps,
-// which is up to a frame later than `t`. Packets, not frames: demuxing is enough, a decode would read
-// minutes of a long source.
-pub fn first_frame_at(file: &Path, t: f64) -> io::Result<Option<f64>> {
-    // ffprobe opens the interval at the keyframe before `from`, so the window must still reach `t`:
-    // captures keep a GOP of about half a second, and a second more is slack.
-    let from = (t - 1.5).max(0.0);
+// A video stream's frame times, sorted, and the time the file starts at.
+#[derive(Debug, PartialEq)]
+pub struct FrameTimes {
+    pub start_s: f64,
+    pub times: Vec<f64>,
+}
+
+// The video's frame times around these spans (seconds from the file's start). Packets, not frames:
+// demuxing is enough, a decode would read minutes of a long source.
+pub fn frame_times(file: &Path, spans: &[(f64, f64)]) -> io::Result<FrameTimes> {
+    let read = read_times(file, spans, 0.0)?;
+    // `-read_intervals` takes the stream's own times: a file that starts late is read again, shifted.
+    if read.start_s != 0.0 {
+        return read_times(file, spans, read.start_s);
+    }
+
+    Ok(read)
+}
+
+fn read_times(file: &Path, spans: &[(f64, f64)], offset_s: f64) -> io::Result<FrameTimes> {
+    // ffprobe opens an interval at the keyframe before its start: captures keep a GOP of about half a
+    // second, so 1.5 s either side is slack.
+    let intervals: Vec<String> = spans
+        .iter()
+        .map(|(start_s, end_s)| {
+            let from = (offset_s + start_s - 1.5).max(0.0);
+            let to = offset_s + end_s + 1.5;
+            format!("{from:.3}%{to:.3}")
+        })
+        .collect();
     let mut ffprobe = Command::new("ffprobe");
     ffprobe
         .args(["-v", "error", "-select_streams", "v:0"])
-        .args(["-read_intervals", &format!("{from:.3}%+3")])
-        .args(["-show_entries", "packet=pts_time", "-of", "csv=p=0"])
+        .args(["-read_intervals", &intervals.join(",")])
+        .args(["-show_entries", "packet=pts_time:format=start_time"])
+        .args(["-of", "json"])
         .arg(file);
 
     let output = run(ffprobe)?;
@@ -163,16 +187,38 @@ pub fn first_frame_at(file: &Path, t: f64) -> io::Result<Option<f64>> {
         return Err(io::Error::other(error.into_owned()));
     }
 
-    Ok(parse_first_at(&String::from_utf8_lossy(&output.stdout), t))
+    parse_times(&output.stdout).ok_or_else(|| io::Error::other("ffprobe printed no packets"))
 }
 
-// The earliest packet time at or after `t` in ffprobe's lines, one time each; packets come in decode
-// order, so not sorted.
-fn parse_first_at(text: &str, t: f64) -> Option<f64> {
-    text.lines()
-        .filter_map(|line| line.trim().parse::<f64>().ok())
-        .filter(|time| *time >= t - 1e-6)
-        .min_by(f64::total_cmp)
+// Packets come in decode order, and overlapping intervals repeat them.
+fn parse_times(json: &[u8]) -> Option<FrameTimes> {
+    #[derive(Deserialize)]
+    struct Read {
+        packets: Vec<Packet>,
+        format: Option<Start>,
+    }
+    #[derive(Deserialize)]
+    struct Packet {
+        pts_time: Option<String>,
+    }
+    #[derive(Deserialize)]
+    struct Start {
+        start_time: Option<String>,
+    }
+
+    let read: Read = serde_json::from_slice(json).ok()?;
+    let start = read.format.and_then(|format| format.start_time);
+    let start_s = start.and_then(|s| s.parse().ok()).unwrap_or(0.0);
+
+    let mut times: Vec<f64> = read
+        .packets
+        .iter()
+        .filter_map(|packet| packet.pts_time.as_deref()?.parse().ok())
+        .collect();
+    times.sort_by(f64::total_cmp);
+    times.dedup();
+
+    Some(FrameTimes { start_s, times })
 }
 
 // The installed FFmpeg's version, from the first line of `ffmpeg -version`.
@@ -372,20 +418,26 @@ mod tests {
     }
 
     #[test]
-    fn the_first_packet_at_or_after_the_time_is_the_frame_an_encode_keeps() {
-        // Decode order: 1.050 comes before 1.0167; the time asked for is 1.0.
-        let packets = "0.9833\n1.050\n1.0167\n1.0333\n";
+    fn frame_times_are_sorted_and_without_repeats() {
+        // Decode order, a packet read by two intervals, and one without a time.
+        let json = br#"{ "packets": [
+            { "pts_time": "0.983300" }, { "pts_time": "1.050000" }, { "pts_time": "1.016700" },
+            { "pts_time": "1.016700" }, {}, { "pts_time": "1.033300" }
+        ], "format": { "start_time": "0.983300" } }"#;
+        let read = FrameTimes {
+            start_s: 0.9833,
+            times: vec![0.9833, 1.0167, 1.0333, 1.05],
+        };
 
-        assert_eq!(parse_first_at(packets, 1.0), Some(1.0167));
-        assert_eq!(parse_first_at(packets, 1.0167), Some(1.0167));
-        assert_eq!(parse_first_at(packets, 0.9), Some(0.9833));
+        assert_eq!(parse_times(json), Some(read));
     }
 
     #[test]
-    fn no_packet_at_or_after_the_time_gives_none() {
-        assert_eq!(parse_first_at("0.5\n0.9\n", 1.0), None);
-        assert_eq!(parse_first_at("", 1.0), None);
-        assert_eq!(parse_first_at("N/A\n\n", 0.0), None);
+    fn a_file_that_states_no_start_time_starts_at_0() {
+        let json = br#"{ "packets": [{ "pts_time": "0.5" }], "format": {} }"#;
+
+        assert_eq!(parse_times(json).unwrap().start_s, 0.0);
+        assert_eq!(parse_times(b"{}"), None);
     }
 
     #[test]

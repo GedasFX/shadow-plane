@@ -14,20 +14,14 @@ export const seekTime = (frame: number, fps: number, start: number) => start + (
 
 export const clipLength = (pieces: Aligned[]) => pieces.reduce((sum, p) => sum + p.end_s - p.start_s, 0);
 
-// Where to seek the original so it shows the frame the clip shows: the piece's first frame in the
-// original (its start, until that is known), the frames into the piece (counted on the encode's grid), and
-// half a source frame so the seek lands inside the wanted frame rather than on its edge.
-export function originalTime(pieces: Aligned[], fps: number, sourceFps: number, frame: number) {
-  let before = 0;
-  for (const [i, p] of pieces.entries()) {
-    const length = Math.round((p.end_s - p.start_s) * fps);
-    if (frame < before + length || i === pieces.length - 1) {
-      return (p.t0 ?? p.start_s) + Math.max(0, frame - before) / fps + 0.5 / sourceFps;
-    }
-    before += length;
-  }
+// A seek shows the latest frame at or before it, so it stays this short of a boundary.
+const NUDGE_S = 5e-6;
 
-  return 0;
+// Where to seek the original so it shows the frame the clip shows: on the grid of the frame's piece.
+export function originalTime(pieces: Aligned[], fps: number, frame: number) {
+  const piece = pieces.findLast((p) => p.first <= frame) ?? pieces[0];
+
+  return piece.edge + (frame - piece.first) / fps - NUDGE_S;
 }
 
 // Where the pieces join, as fractions of the clip's length.

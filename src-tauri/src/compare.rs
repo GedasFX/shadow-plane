@@ -1,18 +1,24 @@
-use crate::encode_args::{fps, normalise};
+use crate::encode_args::{fps, length, normalise, seek};
+use crate::ffmpeg::FrameTimes;
 use crate::jobs;
 use crate::media;
-use crate::review::Error;
+use crate::review::{Error, Piece};
 use rusqlite::Connection;
 use serde::Serialize;
 use std::path::Path;
 
-// One piece of the clip as the encode cut it, with the original's first frame at or after its start.
+// Float error allowed around a boundary; a frame exactly on one goes to the later side, as in ffmpeg.
+const EPS: f64 = 1e-6;
+
+// One piece of the clip as the encode cut it, placed on the grid ffmpeg laid over it: clip frame `k`
+// shows the original's latest frame before `edge + (k - first) / fps`.
 #[derive(Debug, PartialEq, Serialize)]
 pub struct Aligned {
     pub start_s: f64,
     pub end_s: f64,
-    // None when the original's packets couldn't be read: the page counts from `start_s`.
-    pub t0: Option<f64>,
+    // The clip frame the piece starts on.
+    pub first: i64,
+    pub edge: f64,
 }
 
 // What the page needs to put the original on the frame the clip shows.
@@ -22,21 +28,15 @@ pub struct Compare {
     pub key: String,
     // The frame rate the encode wrote: the grid the clip's frames are counted on.
     pub fps: f64,
-    // The original's own rate: half of its frame, not of the encode's, centres a seek.
-    pub source_fps: f64,
     pub pieces: Vec<Aligned>,
 }
 
 // A done clip's compare data; refused when the clip is deleted or not done, or its original has left
-// the index. `first_frame_at` finds a file's first video packet at or after a time.
-pub fn compare<F>(
-    conn: &Connection,
-    root: &Path,
-    id: i64,
-    first_frame_at: F,
-) -> Result<Compare, Error>
+// the index or can't be read. `read` gives a file's frame times over these spans, and whether it has
+// audio.
+pub fn compare<F>(conn: &Connection, root: &Path, id: i64, read: F) -> Result<Compare, Error>
 where
-    F: Fn(&Path, f64) -> Option<f64>,
+    F: Fn(&Path, &[(f64, f64)]) -> Option<(FrameTimes, bool)>,
 {
     let job = jobs::get(conn, id)?.ok_or(Error::Invalid("job.id.unknown"))?;
     if job.deleted {
@@ -47,35 +47,101 @@ where
     }
     let source = jobs::source(conn, &job.key)?.ok_or(Error::Invalid("job.original.gone"))?;
 
-    let file = media::below(root, &job.key).map(|file| media::in_bin_if_gone(root, &job.key, file));
+    // Get the pieces as the encode cut them, and its rate.
     let pieces = jobs::pieces(conn, id)?;
-    let pieces = normalise(&pieces, source.duration_s)
-        .into_iter()
-        .map(|piece| Aligned {
-            t0: file
-                .as_deref()
-                .and_then(|file| first_frame_at(file, piece.start_s)),
-            start_s: piece.start_s,
-            end_s: piece.end_s,
-        })
-        .collect();
+    let pieces = normalise(&pieces, source.duration_s);
+    let spans: Vec<_> = pieces.iter().map(|p| (p.start_s, p.end_s)).collect();
+    let fps = fps(source.fps);
+
+    let file = media::below(root, &job.key).map(|file| media::in_bin_if_gone(root, &job.key, file));
+    let pieces = file
+        .and_then(|file| read(&file, &spans))
+        .and_then(|(frames, audio)| align(&frames, &pieces, source.duration_s, fps, audio))
+        .ok_or(Error::Invalid("job.original.unreadable"))?;
 
     Ok(Compare {
         key: job.key,
-        fps: fps(source.fps),
-        source_fps: source.fps,
+        fps,
         pieces,
     })
+}
+
+// Where each piece starts in the clip and the grid the encode's `fps` filter used; None when a piece
+// has no frame to start on.
+fn align(
+    frames: &FrameTimes,
+    pieces: &[Piece],
+    duration_s: f64,
+    fps: f64,
+    audio: bool,
+) -> Option<Vec<Aligned>> {
+    let times = &frames.times;
+    // The first frame at or after `at`, and every one after it.
+    let from = |at: f64| &times[times.partition_point(|t| *t < at - EPS)..];
+
+    if let [piece] = pieces {
+        // The grid is laid from where ffmpeg starts reading, not from the first frame it keeps.
+        let origin = frames.start_s + seek(piece, duration_s).unwrap_or(0.0);
+        let t0 = *from(origin).first()?;
+        let slot = ((t0 - origin) * fps + 0.5 + 1e-9).floor();
+
+        return Some(vec![Aligned {
+            start_s: piece.start_s,
+            end_s: piece.end_s,
+            first: 0,
+            edge: origin + (slot + 0.5) / fps,
+        }]);
+    }
+
+    // Where the concat filter puts the next piece, in seconds of the clip.
+    let mut joined = 0.0;
+    pieces
+        .iter()
+        .map(|piece| {
+            // Get the frames the piece's input keeps.
+            let rest = from(frames.start_s + piece.start_s);
+            let t0 = *rest.first()?;
+            let length = length(piece);
+            // `-t` counts from the first frame kept.
+            let kept = &rest[..rest.partition_point(|t| *t < t0 + length - EPS)];
+
+            let first = (joined * fps - 0.5 + 1e-9).floor() + 1.0;
+            let edge = t0 - joined + (first + 0.5) / fps;
+            joined += segment(kept, length, audio);
+
+            Some(Aligned {
+                start_s: piece.start_s,
+                end_s: piece.end_s,
+                first: first as i64,
+                edge,
+            })
+        })
+        .collect()
+}
+
+// How long concat takes one piece to be: its video ends a mean frame after the last one, and audio,
+// cut to `length`, can end later.
+fn segment(kept: &[f64], length: f64, audio: bool) -> f64 {
+    let video = match kept {
+        [first, .., last] => (last - first) * kept.len() as f64 / (kept.len() - 1) as f64,
+        _ => 0.0,
+    };
+
+    if audio { video.max(length) } else { video }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::db;
-    use crate::review::{self, ClipInput, Piece};
+    use crate::review::{self, ClipInput};
     use std::cell::RefCell;
 
     const KEY: &str = "PEAK/PEAK 2024.02.20 - 23.46.01.02.DVR.mp4";
+    // The user's original from 10.0 to 60.3 s: an uneven capture with dropped frames.
+    const DROPPED: &str = include_str!("../testdata/dropped-frames.pts");
+    // The test capture's first 16 s, a steady 60 fps.
+    const STEADY: &str = include_str!("../testdata/steady-60.pts");
 
     // A done job 1 cut from a 60 s, 59.94 fps source, from these pieces.
     fn done(pieces: &[(f64, f64)]) -> Connection {
@@ -111,54 +177,183 @@ mod tests {
         }
     }
 
-    // Each piece's first frame is 9 ms after its start.
-    fn nine_ms_later(_: &Path, t: f64) -> Option<f64> {
-        Some(t + 0.009)
+    fn frames(start_s: f64, times: impl IntoIterator<Item = f64>) -> FrameTimes {
+        FrameTimes {
+            start_s,
+            times: times.into_iter().collect(),
+        }
+    }
+
+    fn capture(text: &str) -> FrameTimes {
+        frames(0.0, text.lines().map(|line| line.parse().unwrap()))
+    }
+
+    // Pieces of a 120 s video encoded at 60 fps.
+    fn aligned(frames: &FrameTimes, spans: &[(f64, f64)], audio: bool) -> Vec<Aligned> {
+        let pieces: Vec<_> = spans
+            .iter()
+            .map(|&(start_s, end_s)| Piece { start_s, end_s })
+            .collect();
+
+        align(frames, &pieces, 120.0, 60.0, audio).unwrap()
+    }
+
+    // The original's frame clip frame `k` shows: the latest before its piece's edge, moved on to `k`.
+    fn shown(frames: &FrameTimes, pieces: &[Aligned], k: i64) -> f64 {
+        let piece = pieces.iter().rfind(|p| p.first <= k).unwrap();
+        let boundary = piece.edge + (k - piece.first) as f64 / 60.0;
+
+        *frames.times.iter().rfind(|t| **t < boundary - EPS).unwrap()
+    }
+
+    fn close(have: &[f64], want: &[f64]) {
+        assert_eq!(have.len(), want.len(), "{have:?}");
+        for (have, want) in have.iter().zip(want) {
+            assert!((have - want).abs() <= 1e-6, "{have} is not {want}");
+        }
+    }
+
+    fn edges(pieces: &[Aligned]) -> Vec<f64> {
+        pieces.iter().map(|p| p.edge).collect()
+    }
+
+    fn firsts(pieces: &[Aligned]) -> Vec<i64> {
+        pieces.iter().map(|p| p.first).collect()
     }
 
     #[test]
-    fn one_piece_carries_the_first_frame_the_encode_kept_and_the_fps_it_wrote() {
+    fn one_piece_of_an_uneven_capture_shows_the_frames_on_the_grid_laid_from_the_cut() {
+        let original = capture(DROPPED);
+
+        let found = aligned(&original, &[(10.62, 60.22)], true);
+
+        // O = 10.62, t0 = 10.630089: n0 = floor(0.010089 * 60 + 0.5) = 1, edge = 10.62 + 1.5 / 60
+        assert_eq!(firsts(&found), [0]);
+        close(&edges(&found), &[10.645]);
+        // Latest frame before 10.645 + k / 60: 10.645, 17.895, 20.645, 52.028333, 52.078333
+        let seen = [0, 435, 600, 2483, 2486].map(|k| shown(&original, &found, k));
+        close(&seen, &[10.630089, 17.889322, 20.641967, 52.022022, 52.072]);
+    }
+
+    const FOUR: [(f64, f64); 4] = [
+        (12.345, 19.871),
+        (30.2, 36.017),
+        (41.013, 48.5),
+        (52.6, 58.123),
+    ];
+
+    #[test]
+    fn joined_pieces_start_where_concats_segments_end_the_audio_counted() {
+        let original = capture(DROPPED);
+
+        let found = aligned(&original, &FOUR, true);
+
+        // Segment ends max(video, L): 7.526, 5.821450, 7.489693; E = 0, 7.526, 13.347450, 20.837143
+        // first = floor(E * 60 - 0.5) + 1; edge = t0 - E + (first + 0.5) / 60, with t0 12.3484,
+        // 30.200989, 41.028689, 52.605878
+        assert_eq!(firsts(&found), [0, 452, 801, 1250]);
+        close(
+            &edges(&found),
+            &[12.356733, 30.216656, 41.039572, 52.610401],
+        );
+        // Frames 8 and 13 of the second piece: before 30.349989 and 30.433322
+        let seen = [460, 465].map(|k| shown(&original, &found, k));
+        close(&seen, &[30.3333, 30.4166]);
+    }
+
+    #[test]
+    fn without_audio_a_segment_ends_with_its_video() {
+        let original = capture(DROPPED);
+
+        let found = aligned(&original, &FOUR, false);
+
+        // Video ends alone: 7.525475, 5.821450, 7.489693; E = 0, 7.525475, 13.346926, 20.836619
+        assert_eq!(firsts(&found), [0, 452, 801, 1250]);
+        close(&edges(&found), &[12.356733, 30.21718, 41.040097, 52.610926]);
+        // Before 30.350513: one frame on from the audio's answer
+        close(&[shown(&original, &found, 460)], &[30.35]);
+    }
+
+    #[test]
+    fn joins_on_a_steady_capture_land_where_the_encode_put_them() {
+        let pieces = [
+            (1.5, 2.75),
+            (3.1, 4.9),
+            (6.02, 7.333),
+            (9.999, 11.5),
+            (13.2, 14.05),
+        ];
+
+        let found = aligned(&capture(STEADY), &pieces, true);
+
+        // E = 0, 1.25, 3.066532, 4.383796, 5.900552 (segment ends 1.25, 1.816532, 1.317263, 1.516757)
+        // with t0 1.500044, 3.115844, 6.032433, 9.9999, 13.200078
+        assert_eq!(firsts(&found), [0, 75, 184, 263, 354]);
+        close(
+            &edges(&found),
+            &[1.508377, 3.124177, 6.040901, 10.007771, 13.207859],
+        );
+    }
+
+    #[test]
+    fn a_piece_read_from_the_start_lays_its_grid_from_the_files_start_time() {
+        // A 60 fps file whose first frame is at 2.001 and whose start time is 2.0.
+        let late = frames(2.0, (0..600).map(|i| 2.001 + f64::from(i) / 60.0));
+
+        // The whole video, no `-ss`: O = 2.0, t0 = 2.001, n0 = 0, edge = 2.0 + 0.5 / 60
+        close(
+            &edges(&aligned(&late, &[(0.005, 120.0)], true)),
+            &[2.008333],
+        );
+        // With `-ss 1`: O = 3.0, t0 = 3.001, n0 = 0
+        close(&edges(&aligned(&late, &[(1.0, 5.0)], true)), &[3.008333]);
+    }
+
+    #[test]
+    fn a_frame_exactly_on_a_boundary_belongs_to_the_next_slot() {
+        let original = frames(0.0, (0..240).map(|i| f64::from(i) / 120.0));
+
+        let found = aligned(&original, &[(0.0, 2.0)], true);
+
+        // n0 = 0, edge = 0.5 / 60 = frame 1's own time
+        close(&edges(&found), &[1.0 / 120.0]);
+        close(&[shown(&original, &found, 0)], &[0.0]);
+    }
+
+    // Frames every 100th of a second over 60 s.
+    fn even(_: &Path, _: &[(f64, f64)]) -> Option<(FrameTimes, bool)> {
+        Some((frames(0.0, (0..6000).map(|i| f64::from(i) / 100.0)), false))
+    }
+
+    #[test]
+    fn a_done_clip_carries_its_originals_key_the_fps_it_wrote_and_its_piece() {
         let conn = done(&[(10.0, 35.0)]);
 
-        let found = compare(&conn, Path::new("lib"), 1, nine_ms_later).unwrap();
+        let found = compare(&conn, Path::new("lib"), 1, even).unwrap();
 
         assert_eq!(found.key, KEY);
         assert_eq!(found.fps, 60.0);
-        assert_eq!(found.source_fps, 59.94);
-        let first = Aligned {
-            start_s: 10.0,
-            end_s: 35.0,
-            t0: Some(10.009),
-        };
-        assert_eq!(found.pieces, [first]);
+        // O = t0 = 10, edge = 10 + 0.5 / 60
+        assert_eq!(found.pieces[0].first, 0);
+        close(&edges(&found.pieces), &[10.008333]);
     }
 
     #[test]
-    fn two_pieces_are_the_ones_the_encode_cut_in_order_each_with_its_own_first_frame() {
-        // Handed over unsorted and overlapping: normalise sorts them and trims the overlap to 20..30.
+    fn the_pieces_read_and_returned_are_the_ones_the_encode_cut() {
+        // Handed over unsorted and overlapping: normalise sorts them and trims the overlap to 25..30.
         let conn = done(&[(20.0, 30.0), (5.0, 25.0)]);
-        let asked = RefCell::new(Vec::new());
-        let first_at = |file: &Path, t: f64| {
-            asked.borrow_mut().push((file.to_path_buf(), t));
-            Some(t + 0.5)
+        let asked = RefCell::new(None);
+        let read = |file: &Path, spans: &[(f64, f64)]| {
+            *asked.borrow_mut() = Some((file.to_path_buf(), spans.to_vec()));
+            even(file, spans)
         };
 
-        let found = compare(&conn, Path::new("lib"), 1, first_at).unwrap();
+        let found = compare(&conn, Path::new("lib"), 1, read).unwrap();
 
         let spans: Vec<_> = found.pieces.iter().map(|p| (p.start_s, p.end_s)).collect();
         assert_eq!(spans, [(5.0, 25.0), (25.0, 30.0)]);
-        let t0s: Vec<_> = found.pieces.iter().map(|p| p.t0).collect();
-        assert_eq!(t0s, [Some(5.5), Some(25.5)]);
-        assert_eq!(asked.borrow()[0].0, Path::new("lib").join(KEY));
-    }
-
-    #[test]
-    fn a_piece_whose_packets_cant_be_read_has_no_first_frame() {
-        let conn = done(&[(10.0, 35.0)]);
-
-        let found = compare(&conn, Path::new("lib"), 1, |_, _| None).unwrap();
-
-        assert_eq!(found.pieces[0].t0, None);
+        let want = (Path::new("lib").join(KEY), spans);
+        assert_eq!(asked.into_inner(), Some(want));
     }
 
     #[test]
@@ -169,20 +364,32 @@ mod tests {
         std::fs::write(&binned, b"video").unwrap();
         let conn = done(&[(10.0, 35.0)]);
         let asked = RefCell::new(None);
-        let first_at = |file: &Path, _: f64| {
+        let read = |file: &Path, spans: &[(f64, f64)]| {
             *asked.borrow_mut() = Some(file.to_path_buf());
-            None
+            even(file, spans)
         };
 
-        compare(&conn, root.path(), 1, first_at).unwrap();
+        compare(&conn, root.path(), 1, read).unwrap();
 
-        assert_eq!(*asked.borrow(), Some(binned));
+        assert_eq!(asked.into_inner(), Some(binned));
+    }
+
+    #[test]
+    fn an_original_whose_frame_times_cant_be_read_is_refused() {
+        let conn = done(&[(10.0, 35.0)]);
+        let lib = Path::new("lib");
+
+        let unread = compare(&conn, lib, 1, |_, _| None);
+        assert_eq!(code(unread), "job.original.unreadable");
+
+        // Read, but with no frame at or after the piece's start.
+        let short = compare(&conn, lib, 1, |_, _| Some((frames(0.0, [1.0]), false)));
+        assert_eq!(code(short), "job.original.unreadable");
     }
 
     #[test]
     fn a_clip_is_refused_unless_it_is_done_and_not_deleted_with_its_original_indexed() {
-        let refused =
-            |conn: &Connection, id| code(compare(conn, Path::new("lib"), id, nine_ms_later));
+        let refused = |conn: &Connection, id| code(compare(conn, Path::new("lib"), id, even));
         let conn = done(&[(10.0, 35.0)]);
         assert_eq!(refused(&conn, 2), "job.id.unknown");
 

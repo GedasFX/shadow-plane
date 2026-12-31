@@ -90,7 +90,7 @@
   function follow(exact: boolean) {
     if (!found || !original) return;
 
-    const want = originalTime(found.pieces, found.fps, found.source_fps, frame);
+    const want = originalTime(found.pieces, found.fps, frame);
     if (exact || drifted(original.currentTime, want, found.fps)) original.currentTime = want;
   }
 

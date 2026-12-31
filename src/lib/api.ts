@@ -86,12 +86,12 @@ export type JobProgress = { id: number; phase: JobPhase; done_s: number; kept_s:
 export const QUEUE_CHANGED = "queue-changed";
 export const JOB_PROGRESS = "job-progress";
 
-// A piece of the clip as the encode cut it; `t0` is the original's first frame at or after its start,
-// null when it couldn't be read.
-export type Aligned = { start_s: number; end_s: number; t0: number | null };
+// A piece of the clip as the encode cut it: the clip frame it starts on, and the grid ffmpeg laid over
+// it (clip frame `k` shows the original's latest frame before `edge + (k - first) / fps`).
+export type Aligned = { start_s: number; end_s: number; first: number; edge: number };
 
-// What a wipe needs: the original's key, the frame rate the encode wrote and the original's own, the pieces.
-export type Compare = { key: string; fps: number; source_fps: number; pieces: Aligned[] };
+// What a wipe needs: the original's key, the frame rate the encode wrote, the pieces.
+export type Compare = { key: string; fps: number; pieces: Aligned[] };
 
 export type Scan = { sources: number; unreadable: number };
 

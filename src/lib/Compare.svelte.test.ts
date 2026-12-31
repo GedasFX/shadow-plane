@@ -40,14 +40,13 @@ const row = {
   reencoding: false,
 } satisfies HistoryRow;
 
-// 60 fps, 5 s from 10 and 3 s from 30: 8 s, the first frames 9 ms and 4 ms into the originals.
+// 60 fps, 5 s from 10 and 3 s from 30: 8 s, the second piece from clip frame 300.
 const data: CompareData = {
   key: row.key,
   fps: 60,
-  source_fps: 60,
   pieces: [
-    { start_s: 10, end_s: 15, t0: 10.009 },
-    { start_s: 30, end_s: 33, t0: 30.004 },
+    { start_s: 10, end_s: 15, first: 0, edge: 10.0175 },
+    { start_s: 30, end_s: 33, first: 300, edge: 30.0125 },
   ],
 };
 
@@ -130,13 +129,13 @@ test("a step seeks the middle of the next frame and the original follows the pai
 
   await paint(videos()[0], frameAt(1));
   expect(screen.getByLabelText("Time").textContent).toBe("0:00.01 / 0:08.00");
-  // Frame 1: 10.009 + 1/60 + half a frame (1/120)
-  expect(videos()[1].currentTime).toBeCloseTo(10.034, 3);
+  // Frame 1: 10.0175 + 1/60 - 5 µs
+  expect(videos()[1].currentTime).toBeCloseTo(10.034162, 4);
 
   await fireEvent.keyDown(window, { key: "ArrowLeft" });
   await paint(videos()[0], frameAt(0));
   expect(screen.getByLabelText("Time").textContent).toBe("0:00.00 / 0:08.00");
-  expect(videos()[1].currentTime).toBeCloseTo(10.017333, 4);
+  expect(videos()[1].currentTime).toBeCloseTo(10.017495, 4);
 });
 
 test("frames count from the first painted frame, not from 0", async () => {
@@ -146,8 +145,8 @@ test("frames count from the first painted frame, not from 0", async () => {
   await paint(videos()[0], frameAt(150));
 
   expect(screen.getByLabelText("Time").textContent).toBe("0:02.30 / 0:08.00");
-  // 10.009 + 150/60 + 1/120
-  expect(videos()[1].currentTime).toBeCloseTo(12.517333, 4);
+  // 10.0175 + 150/60 - 5 µs
+  expect(videos()[1].currentTime).toBeCloseTo(12.517495, 4);
 });
 
 test("until the first frame is known, nothing moves, and only the load's own seek sets it", async () => {
@@ -186,8 +185,8 @@ test("a frame painted while the seek is still settling moves the original", asyn
   await paint(videos()[0], frameAt(1));
 
   expect(screen.getByLabelText("Time").textContent).toBe("0:00.01 / 0:08.00");
-  // Frame 1: 10.009 + 1/60 + half a frame
-  expect(videos()[1].currentTime).toBeCloseTo(10.034, 3);
+  // Frame 1: 10.0175 + 1/60 - 5 µs
+  expect(videos()[1].currentTime).toBeCloseTo(10.034162, 4);
 });
 
 test("pausing puts the original on the last painted frame, not the clip's currentTime", async () => {
@@ -204,8 +203,8 @@ test("pausing puts the original on the last painted frame, not the clip's curren
   await fireEvent(clip, new Event("pause"));
 
   expect(paused).toHaveBeenCalled();
-  // Frame 12: 10.009 + 12/60 + half a frame
-  expect(original.currentTime).toBeCloseTo(10.217333, 4);
+  // Frame 12: 10.0175 + 12/60 - 5 µs
+  expect(original.currentTime).toBeCloseTo(10.217495, 4);
   expect(screen.getByLabelText("Time").textContent).toBe("0:00.12 / 0:08.00");
 });
 
@@ -245,8 +244,8 @@ test("clicking the bar seeks the clip, and Esc or Close ends the viewer", async 
   await fireEvent.pointerDown(bar, { clientX: 500 });
   expect(videos()[0].currentTime).toBeCloseTo(START + 300.5 / 60, 4);
   await paint(videos()[0], frameAt(300));
-  // 30.004 + 1/120
-  expect(videos()[1].currentTime).toBeCloseTo(30.012333, 4);
+  // 30.0125 - 5 µs
+  expect(videos()[1].currentTime).toBeCloseTo(30.012495, 4);
   expect(screen.getByLabelText("Time").textContent).toBe("0:05.00 / 0:08.00");
 
   await fireEvent.keyDown(window, { key: "Escape" });

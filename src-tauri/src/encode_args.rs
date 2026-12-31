@@ -64,13 +64,28 @@ pub fn fps(source_fps: f64) -> f64 {
     source_fps.round().clamp(1.0, MAX_FPS)
 }
 
+// Whether one piece keeps the whole video, which `args` then reads uncut.
+fn whole(piece: &Piece, duration_s: f64) -> bool {
+    piece.start_s <= 0.01 && piece.end_s >= duration_s - MIN_PIECE_S
+}
+
+// Where `args` starts reading one piece; None when from the file's start.
+pub fn seek(piece: &Piece, duration_s: f64) -> Option<f64> {
+    (!whole(piece, duration_s) && piece.start_s > 0.0).then_some(piece.start_s)
+}
+
+// The `-t` of one piece.
+pub fn length(piece: &Piece) -> f64 {
+    millis(piece.end_s - piece.start_s)
+}
+
 // An input's `-ss` and `-t` for one piece; the VMAF reference cuts the source with the same ones.
 pub fn cut(piece: &Piece) -> [String; 4] {
     [
         "-ss".to_string(),
         piece.start_s.to_string(),
         "-t".to_string(),
-        millis(piece.end_s - piece.start_s).to_string(),
+        length(piece).to_string(),
     ]
 }
 
@@ -88,15 +103,11 @@ pub fn args(source: &Source, pieces: &[Piece], crf: u32, output: &Path) -> Vec<O
     let tail = tail.join(",");
 
     if let [piece] = pieces {
-        let whole = piece.start_s <= 0.01 && piece.end_s >= source.duration_s - MIN_PIECE_S;
-        if !whole {
-            if piece.start_s > 0.0 {
-                push(&mut args, &["-ss", &piece.start_s.to_string()]);
-            }
-            push(
-                &mut args,
-                &["-t", &millis(piece.end_s - piece.start_s).to_string()],
-            );
+        if let Some(start) = seek(piece, source.duration_s) {
+            push(&mut args, &["-ss", &start.to_string()]);
+        }
+        if !whole(piece, source.duration_s) {
+            push(&mut args, &["-t", &length(piece).to_string()]);
         }
         args.extend(["-i".into(), source.path.into()]);
         push(&mut args, &["-map", "0:v:0"]);
