@@ -5,6 +5,7 @@ import {
   clipLinks,
   clipThumbUrl,
   retryUpload,
+  sendsOriginal,
   share,
   shareYoutube,
   thumbUrl,
@@ -65,6 +66,7 @@ test("the YouTube wrappers call their commands", async () => {
   await youtubeCancelSignIn();
   await youtubeSignOut();
   await shareYoutube(1, "Photo finish", "unlisted");
+  await sendsOriginal(1);
 
   expect(calls).toEqual([
     ["youtube", {}],
@@ -72,5 +74,6 @@ test("the YouTube wrappers call their commands", async () => {
     ["youtube_cancel_sign_in", {}],
     ["youtube_sign_out", {}],
     ["share_youtube", { id: 1, title: "Photo finish", privacy: "unlisted" }],
+    ["sends_original", { id: 1 }],
   ]);
 });

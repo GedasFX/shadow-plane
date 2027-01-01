@@ -5,8 +5,10 @@ export const percentOf = ({ sent, total }: Upload) => (total ? Math.floor((sent 
 
 export function uploadText(upload: Upload) {
   if (upload.state === "waiting") return "Waiting";
+  // No size yet: a trimmed original is still being written.
+  if (upload.total === 0) return "Getting the clip ready";
   // The server answers before it has joined a file sent in parts.
-  if (upload.total > 0 && upload.sent === upload.total) return "Getting the link ready";
+  if (upload.sent === upload.total) return "Getting the link ready";
 
   const percent = `${percentOf(upload)}%`;
 
@@ -28,6 +30,7 @@ const FAILURES: Record<string, string> = {
   "zipline.link.unopened": "The link didn't open",
   "upload.file.gone": "The clip's file is gone",
   "upload.file.changed": "The clip was encoded again",
+  "upload.trim.failed": "The original couldn't be trimmed",
   "upload.clip.active": "Already uploading",
   "zipline.sign_in.open": "The sign-in window is already open",
   "youtube.secret.missing": "This build can't upload to YouTube",

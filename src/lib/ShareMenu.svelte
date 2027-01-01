@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
-  import type { Privacy } from "./api";
+  import { type Privacy, sendsOriginal } from "./api";
   import { failureText, HOSTS, hostText } from "./share";
   import {
     cancelYoutubeSignIn,
@@ -38,6 +38,8 @@
   let changing = $state(false);
   let typedTitle = $state("");
   let privacy = $state<Privacy>("public");
+  // Whether the form's upload sends the original; null until Rust has said.
+  let original = $state<boolean | null>(null);
   // Why the form's upload was refused.
   let refused = $state("");
   let root: HTMLElement;
@@ -81,11 +83,21 @@
     if (done && view === "address") view = changing ? "hosts" : null;
   }
 
+  async function askWhatIsSent() {
+    try {
+      original = await sendsOriginal(id);
+    } catch (e) {
+      store.error = String(e);
+    }
+  }
+
   function openForm() {
     // Start the form afresh
     typedTitle = title;
     privacy = "public";
     refused = "";
+    original = null;
+    askWhatIsSent();
     view = "form";
   }
 
@@ -231,6 +243,9 @@
   {:else if popover === "form"}
     <form class="popover panel" aria-label="Upload to YouTube" onsubmit={submitUpload}>
       <span class="head">Upload to YouTube</span>
+      {#if original !== null}
+        <span class="text">{original ? "Sends the original, trimmed" : "Sends the finished clip"}</span>
+      {/if}
       <label>
         Title
         <input class="field" maxlength="100" bind:value={typedTitle} />

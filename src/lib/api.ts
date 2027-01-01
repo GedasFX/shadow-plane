@@ -100,8 +100,9 @@ export type Zipline = { server: string | null; signed_in: boolean };
 
 export type Host = "zipline" | "youtube";
 
-// A clip's upload, by its job; `sent` and `total` are bytes, 0 until its turn. `sent` steps back when
-// YouTube kept less; `sent == total`: making the link. `error`: a house code or the host's message.
+// A clip's upload, by its job; `sent` and `total` are bytes, 0 until the file to send is ready.
+// `sent` steps back when YouTube kept less; `sent == total`: making the link. `error`: a house code or
+// the host's message.
 export type Upload = {
   id: number;
   host: Host;
@@ -186,6 +187,8 @@ export const youtubeSignOut = () => invoke<void>("youtube_sign_out");
 // Uploads a done clip to Zipline, after those already waiting; rejects with upload.clip.active while it
 // waits or uploads, to either host.
 export const share = (id: number) => invoke<void>("share", { id });
+// Whether a YouTube upload of the clip sends its original, trimmed, and not the finished clip.
+export const sendsOriginal = (id: number) => invoke<boolean>("sends_original", { id });
 // The same to YouTube; also rejects with youtube.title.length (1 to 100) or youtube.title.characters
 // (`<`, `>`).
 export const shareYoutube = (id: number, title: string, privacy: Privacy) =>

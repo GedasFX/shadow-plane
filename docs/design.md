@@ -196,10 +196,16 @@ or "Your own server" before the first sign-in) and YouTube ("Signed in" or "Sign
   project's other sign-ins too.
 - The client secret is built in and needed also to refresh; a build without it says so when YouTube is picked.
 - Each YouTube upload asks for a title, filled from the clip, and who can watch, which starts on Public every time.
+- YouTube gets the original recording, trimmed without re-encoding, for a clip of one piece whose original is in the
+  library or `_Bin`; any other sends the finished clip, as Zipline always does. No setting. The form says which; the
+  upload's turn decides again.
+- The cut starts at the keyframe before the piece (at most 0.5 s early on the captures). A trim that fails fails the
+  upload, never falls back to the finished clip. No full decode check: the encode already decoded that stretch.
 - A **Shared** section, above the foot and only when it holds something: the upload, then the clip's links, newest first.
-- Uploading: the host, percent and time left, a thin green bar, cancel. At 100% it reads "Getting the link ready" until
-  the link opens, since Zipline answers before it has joined a file sent in parts. YouTube's link is there once the last
-  byte is in; it may still be processing.
+- Uploading: the host, percent (of the file sent) and time left, a thin green bar, cancel; "Getting the clip ready"
+  until the file's size is known. At 100% it reads "Getting the link ready" until the link opens, since Zipline answers
+  before it has joined a file sent in parts. YouTube's link is there once the last byte is in; it may still be
+  processing.
 - A lost YouTube connection continues where it stopped, so the percent can step back; after 10 minutes with nothing new
   arriving, the upload fails.
 - A link is copied on a click only: an upload can take hours, and the clipboard must not change under the user. The
@@ -215,8 +221,8 @@ or "Your own server" before the first sign-in) and YouTube ("Signed in" or "Sign
 - Failed: the reason in red, Try again and Remove. Signed out, or no channel on the account: Sign in again and Remove,
   never Try again. After signing in, the upload goes
   again with its title and audience.
-- A Zipline link is stored once it opens; after 10 minutes without, the upload fails. An upload whose clip is encoded
-  again or deleted under it fails too, and holds up neither.
+- A Zipline link is stored once it opens; after 10 minutes without, the upload fails. An upload of the finished clip
+  fails too when the clip is encoded again or deleted under it, and holds up neither; a trimmed original's goes on.
 - A link stays when its clip is encoded again or deleted: the host keeps the old file (a deleted clip's failed upload
   can only be removed).
 

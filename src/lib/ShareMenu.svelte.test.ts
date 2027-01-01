@@ -312,11 +312,28 @@ test("signed in, the form uploads with the typed title and who can watch, which 
   await fireEvent.click(button("Upload"));
 
   await vi.waitFor(() => expect(screen.queryByRole("form")).toBeNull());
-  expect(calls).toEqual([["share_youtube", { id: 3, title: "Close one", privacy: "unlisted" }]]);
+  expect(calls).toEqual([
+    ["sends_original", { id: 3 }],
+    ["share_youtube", { id: 3, title: "Close one", privacy: "unlisted" }],
+  ]);
   await open();
   await fireEvent.click(button("YouTube Signed in"));
   expect(radio("Public").checked).toBe(true);
   expect(title().value).toBe("Photo finish");
+});
+
+test.each([
+  [true, "Sends the original, trimmed"],
+  [false, "Sends the finished clip"],
+])("the form says which file is sent: original %s", async (original, line) => {
+  app({ sends_original: () => original });
+  signedIn();
+  show();
+  await open();
+
+  await fireEvent.click(button("YouTube Signed in"));
+
+  expect(await screen.findByText(line)).toBeTruthy();
 });
 
 test("a refused title says why in the form", async () => {

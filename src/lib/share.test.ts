@@ -17,7 +17,7 @@ test("an upload's line: waiting, how far and how long, then the link", () => {
   expect(uploadText(upload({ state: "waiting", sent: 0, total: 0 }))).toBe("Waiting");
   expect(uploadText(upload())).toBe("42% · 0:38 left");
   expect(uploadText(upload({ left_s: null }))).toBe("42%");
-  expect(uploadText(upload({ sent: 0, total: 0, left_s: null }))).toBe("0%");
+  expect(uploadText(upload({ sent: 0, total: 0, left_s: null }))).toBe("Getting the clip ready");
   expect(uploadText(upload({ sent: 100, left_s: 0 }))).toBe("Getting the link ready");
 });
 
@@ -36,6 +36,7 @@ test.each([
   ["zipline.link.unopened", "The link didn't open"],
   ["upload.file.gone", "The clip's file is gone"],
   ["upload.file.changed", "The clip was encoded again"],
+  ["upload.trim.failed", "The original couldn't be trimmed"],
   ["zipline.sign_in.open", "The sign-in window is already open"],
   ["upload.clip.active", "Already uploading"],
   ["youtube.secret.missing", "This build can't upload to YouTube"],

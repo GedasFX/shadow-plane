@@ -18,8 +18,8 @@ unsafe extern "system" {
     fn NtResumeProcess(process: RawHandle) -> i32;
 }
 
-// The app's one kill-on-close job: Windows kills every encode in it when the app ends, a crash
-// included, and when this is dropped. Only ffmpeg joins; a job holding the app itself is inherited by everything it starts,
+// A kill-on-close job: Windows kills every ffmpeg in it when the app ends, a crash included, and when
+// this is dropped. Only ffmpeg joins; a job holding the app itself is inherited by everything it starts,
 // the updater's installer too.
 pub struct Encoder {
     job: win32job::Job,
@@ -112,6 +112,13 @@ impl Running {
 }
 
 impl Control {
+    // Kills it, if it still runs, and returns once it has.
+    pub fn end(&self) {
+        let mut child = self.child.lock().unwrap();
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
     pub fn pause(&self) -> io::Result<()> {
         self.signal(NtSuspendProcess)
     }

@@ -5,11 +5,13 @@ use crate::jobs;
 use crate::settings;
 use crate::source::{Sent, Source};
 use crate::tokens::Tokens;
+use crate::trim::{self, Cut, Trimmed};
 use crate::youtube::Google;
 use crate::youtube_upload::{self, Privacy, Video};
 use crate::zipline_upload;
 use rusqlite::Connection;
 use serde::Serialize;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
@@ -151,11 +153,17 @@ fn clip_name(conn: &Connection, id: i64) -> String {
     name.unwrap_or_default()
 }
 
-fn clip_file(conn: &Connection, id: i64) -> Result<PathBuf, String> {
+fn library(conn: &Connection) -> Result<PathBuf, String> {
     let root = settings::get(conn, settings::LIBRARY).map_err(|e| e.to_string())?;
-    let root = root.ok_or("No library folder chosen yet")?;
 
-    jobs::output_path(conn, Path::new(&root), id).map_err(|e| e.to_string())
+    Ok(root.ok_or("No library folder chosen yet")?.into())
+}
+
+// A clip's finished file; refused once the clip is deleted.
+fn clip_file(conn: &Connection, id: i64) -> Result<PathBuf, String> {
+    let root = library(conn)?;
+
+    jobs::output_path(conn, &root, id).map_err(|e| e.to_string())
 }
 
 // The YouTube account and how uploads to it go.
@@ -163,6 +171,8 @@ pub struct Youtube {
     pub google: Arc<Google>,
     pub tokens: Box<dyn Tokens + Send + Sync>,
     pub limits: youtube_upload::Limits,
+    // Where a trimmed original waits for its upload; emptied at start.
+    pub trims: PathBuf,
 }
 
 struct Entry {
@@ -219,6 +229,9 @@ impl Shares {
         youtube: Youtube,
         emit: impl Fn(Event) + Send + Sync + 'static,
     ) -> Shares {
+        // Only a crash leaves a trimmed file behind.
+        let _ = fs::remove_dir_all(&youtube.trims);
+
         Shares {
             shared: Arc::new(Shared {
                 db,
@@ -279,6 +292,18 @@ impl Shares {
         self.changed();
 
         Ok(())
+    }
+
+    // What a YouTube upload of the clip would send now; its turn decides again.
+    pub fn sends_original(&self, id: i64) -> Result<bool, String> {
+        Ok(self.cut(id)?.is_some())
+    }
+
+    fn cut(&self, id: i64) -> Result<Option<Cut>, String> {
+        let conn = self.shared.db.lock().unwrap();
+        let root = library(&conn)?;
+
+        trim::original(&conn, &root, id).map_err(|e| e.to_string())
     }
 
     pub fn uploads(&self) -> Vec<Upload> {
@@ -376,7 +401,8 @@ impl Shares {
         match target {
             Target::Zipline => {
                 let (server, token) = self.signed_in()?;
-                let source = self.source(id).await?;
+                let path = clip_file(&self.shared.db.lock().unwrap(), id)?;
+                let source = self.source(id, path).await?;
                 let request = zipline_upload::Upload {
                     server,
                     token,
@@ -392,11 +418,16 @@ impl Shares {
                 let signed_in = youtube.tokens.get()?;
                 let refresh_token = signed_in.ok_or("youtube.sign_in.missing")?;
 
+                // Get the file to send; a trimmed one lasts as long as this.
+                let clip = clip_file(&self.shared.db.lock().unwrap(), id)?;
+                let trimmed = self.trimmed(id, &clip).await?;
+                let path = trimmed.as_ref().map_or(clip, |t| t.0.clone());
+
                 let request = youtube_upload::Upload {
                     google: youtube.google.clone(),
                     refresh_token,
                     video: video.clone(),
-                    source: self.source(id).await?,
+                    source: self.source(id, path).await?,
                     sent: self.sent(id),
                     limits: youtube.limits,
                 };
@@ -406,9 +437,20 @@ impl Shares {
         }
     }
 
-    // The clip's file, its size shown on the upload.
-    async fn source(&self, id: i64) -> Result<Arc<Source>, String> {
-        let path = clip_file(&self.shared.db.lock().unwrap(), id)?;
+    // The clip's original, trimmed, under the clip's file name; None when the clip itself is sent.
+    async fn trimmed(&self, id: i64, clip: &Path) -> Result<Option<Trimmed>, String> {
+        let Some(cut) = self.cut(id)? else {
+            return Ok(None);
+        };
+        let name = clip.file_name().unwrap_or_default();
+
+        let trimmed = trim::trim(&cut, self.shared.youtube.trims.join(name)).await?;
+
+        Ok(Some(trimmed))
+    }
+
+    // The file to send, its size shown on the upload.
+    async fn source(&self, id: i64, path: PathBuf) -> Result<Arc<Source>, String> {
         let source = Arc::new(Source::open(path).await?);
         if let Some(upload) = uploading(&mut self.list(), id) {
             upload.total = source.len;
@@ -463,6 +505,7 @@ impl Shares {
 mod tests {
     use super::*;
     use crate::db;
+    use crate::trim::tests as trimming;
     use crate::youtube::tests::{Token as Refresh, google};
     use crate::youtube_upload::tests as youtube;
     use crate::zipline_upload::tests::{accept, bytes, quick, reply, serve};
@@ -525,6 +568,7 @@ mod tests {
             google: Arc::new(google(youtube_server)),
             tokens: Box::new(Refresh(Mutex::new(refresh.map(str::to_string)))),
             limits: youtube::quick(),
+            trims: dir.path().join("trims"),
         };
         let shares = Shares::new(db.clone(), Token(token), quick(), account, move |event| {
             let _ = emit.send(event);
@@ -879,5 +923,113 @@ mod tests {
             })
             .collect();
         assert_eq!(told, [100, 40, 100]);
+    }
+
+    // Makes clip 1 these pieces of a 6 s recording `a.mp4`, which lies in `folder` of the library.
+    fn recorded(setup: &Setup, folder: &str, pieces: &[(f64, f64)]) {
+        let folder = setup.dir.path().join(folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        trimming::recording(&folder.join("a.mp4"));
+        let conn = setup.db.lock().unwrap();
+        conn.execute(
+            "INSERT INTO source (path, size, modified_ms, duration_s, width, height, fps, video_bps) VALUES ('a.mp4', 1, 1, 6, 320, 180, 30, 1)",
+            [],
+        )
+        .unwrap();
+        for (position, (start_s, end_s)) in pieces.iter().enumerate() {
+            conn.execute(
+                "INSERT INTO segment (clip_id, position, source, start_s, end_s) VALUES (1, ?1, 'a.mp4', ?2, ?3)",
+                (position as i64, start_s, end_s),
+            )
+            .unwrap();
+        }
+    }
+
+    // The bytes YouTube was sent for clip 1.
+    fn sent_to_youtube(folder: &str, pieces: &[(f64, f64)]) -> Vec<u8> {
+        let (google, requests) = youtube::server(|_| youtube::done());
+        let setup = setup_both("http://127.0.0.1:1", None, &google, Some("refresh"));
+        recorded(&setup, folder, pieces);
+        let original = !matches!(pieces, [_, _, ..]) && folder != "elsewhere";
+        assert_eq!(setup.shares.sends_original(1), Ok(original));
+        setup
+            .shares
+            .share_youtube(1, "Photo finish", Privacy::Public)
+            .unwrap();
+
+        setup.shares.run_next();
+
+        assert!(setup.states().is_empty(), "{:?}", setup.states());
+        let body = requests
+            .try_iter()
+            .find(|r| r.line().starts_with("PUT"))
+            .unwrap()
+            .body;
+        let sizes = setup.events.try_iter().filter_map(|event| match event {
+            Event::Progress(progress) => Some(progress.total),
+            _ => None,
+        });
+        assert_eq!(sizes.last(), Some(body.len() as u64));
+        // The trimmed file is gone with the upload.
+        let left = std::fs::read_dir(setup.dir.path().join("trims"));
+        assert_eq!(left.map_or(0, Iterator::count), 0);
+
+        body
+    }
+
+    #[test]
+    fn youtube_gets_the_original_trimmed_for_one_piece_of_it() {
+        for folder in ["", "_Bin"] {
+            let body = sent_to_youtube(folder, &[(2.0, 4.0)]);
+
+            assert_eq!(&body[4..8], b"ftyp");
+        }
+    }
+
+    #[test]
+    fn youtube_gets_the_finished_clip_for_a_join_or_without_the_original() {
+        assert_eq!(sent_to_youtube("", &[(1.0, 2.0), (3.0, 4.0)]), bytes(100));
+        assert_eq!(sent_to_youtube("elsewhere", &[(2.0, 4.0)]), bytes(100));
+    }
+
+    #[test]
+    fn a_failed_trim_fails_the_upload_and_sends_nothing() {
+        let (google, requests) = serve(accept);
+        let setup = setup_both("http://127.0.0.1:1", None, &google, Some("refresh"));
+        recorded(&setup, "", &[(2.0, 4.0)]);
+        std::fs::write(setup.dir.path().join("a.mp4"), b"not a video").unwrap();
+        setup
+            .shares
+            .share_youtube(1, "Photo finish", Privacy::Public)
+            .unwrap();
+
+        setup.shares.run_next();
+
+        assert_eq!(setup.states(), [failed(1, "upload.trim.failed")]);
+        assert_eq!(requests.try_iter().count(), 0);
+    }
+
+    #[test]
+    fn a_trimmed_file_left_by_a_crash_is_removed_at_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let trims = dir.path().join("trims");
+        std::fs::create_dir_all(&trims).unwrap();
+        std::fs::write(trims.join("1.mp4"), b"half").unwrap();
+        let account = Youtube {
+            google: Arc::new(google("http://127.0.0.1:1")),
+            tokens: Box::new(Refresh(Mutex::new(None))),
+            limits: youtube::quick(),
+            trims: trims.clone(),
+        };
+
+        Shares::new(
+            Arc::new(Mutex::new(db::memory())),
+            Token(None),
+            quick(),
+            account,
+            |_| {},
+        );
+
+        assert!(!trims.exists());
     }
 }

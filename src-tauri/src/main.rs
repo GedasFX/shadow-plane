@@ -20,6 +20,7 @@ mod settings;
 mod share;
 mod source;
 mod tokens;
+mod trim;
 mod verify;
 mod vmaf;
 mod worker;
@@ -325,6 +326,15 @@ fn share(shares: State<Shares>, id: i64) -> Result<(), String> {
     shares.share(id)
 }
 
+// Whether YouTube gets the clip's original, trimmed, and not the finished clip.
+#[tauri::command]
+async fn sends_original(app: tauri::AppHandle, id: i64) -> Result<bool, String> {
+    let work =
+        tauri::async_runtime::spawn_blocking(move || app.state::<Shares>().sends_original(id));
+
+    work.await.map_err(|e| e.to_string())?
+}
+
 // Uploads a done clip to YouTube, in the same queue.
 #[tauri::command]
 fn share_youtube(
@@ -442,6 +452,7 @@ fn main() {
                 google: Arc::new(Google::default()),
                 tokens: Box::new(youtube::credential(&app.config().identifier)),
                 limits: Default::default(),
+                trims: std::env::temp_dir().join("shadow-plane-upload"),
             };
             let limits = Default::default();
             let shares = Shares::new(db.clone(), tokens, limits, account, move |event| {
@@ -500,6 +511,7 @@ fn main() {
             youtube_sign_out,
             share,
             share_youtube,
+            sends_original,
             uploads,
             clip_links,
             cancel_upload,
