@@ -465,7 +465,7 @@ test("share is first at the panel's foot, only for a clip with a file, and shows
   const share = within(panel).getByRole("button", { name: "Share" });
   expect(share.parentElement?.parentElement?.querySelector("button")).toBe(share);
 
-  shares.uploads = [{ id: 1, state: "waiting", error: null, sent: 0, total: 0, left_s: null }];
+  shares.uploads = [{ id: 1, host: "zipline", state: "waiting", error: null, sent: 0, total: 0, left_s: null }];
   expect(await within(panel).findByRole("region", { name: "Shared" })).toBeTruthy();
 });
 

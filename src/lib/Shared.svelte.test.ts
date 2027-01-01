@@ -20,10 +20,15 @@ afterEach(() => {
 
 const url = "https://files.example.com/u/a.mp4";
 
-const link = (): Link => ({ url, created_at: new Date(new Date().setHours(20, 58, 0, 0)).toISOString() });
+const link = (): Link => ({
+  host: "zipline",
+  url,
+  created_at: new Date(new Date().setHours(20, 58, 0, 0)).toISOString(),
+});
 
 const upload = (extra: Partial<Upload> = {}): Upload => ({
   id: 3,
+  host: "zipline",
   state: "uploading",
   error: null,
   sent: 42,

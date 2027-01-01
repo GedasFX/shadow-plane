@@ -141,7 +141,7 @@ test("signed out there are no options, and a clip being uploaded can't be again"
   await open();
   expect(screen.queryByRole("button", { name: "Zipline options" })).toBeNull();
 
-  store.uploads = [{ id: 3, state: "waiting", error: null, sent: 0, total: 0, left_s: null }];
+  store.uploads = [{ id: 3, host: "zipline", state: "waiting", error: null, sent: 0, total: 0, left_s: null }];
 
   await vi.waitFor(() => expect(button(/Zipline Already uploading/).disabled).toBe(true));
 });

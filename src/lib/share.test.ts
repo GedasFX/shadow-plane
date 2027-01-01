@@ -4,6 +4,7 @@ import { endedNotice, failureActions, failureText, hostText, percentOf, uploadTe
 
 const upload = (extra: Partial<Upload> = {}): Upload => ({
   id: 1,
+  host: "zipline",
   state: "uploading",
   error: null,
   sent: 42,
@@ -57,8 +58,8 @@ test("the host is the server's, or the user's own before the first sign-in", () 
 });
 
 test("the toast names the one upload that ended, and counts several", () => {
-  const done = { name: "Photo finish", failed: false };
-  const failed = { name: "Photo finish", failed: true };
+  const done = { name: "Photo finish", host: "zipline", failed: false } as const;
+  const failed = { name: "Photo finish", host: "zipline", failed: true } as const;
 
   expect(endedNotice([done])).toEqual({ kind: "saved", text: "“Photo finish” uploaded to Zipline" });
   expect(endedNotice([failed])).toEqual({ kind: "error", text: "Couldn't upload “Photo finish” to Zipline" });

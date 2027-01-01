@@ -1,6 +1,20 @@
 import { clearMocks, mockConvertFileSrc, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, expect, test } from "vitest";
-import { cancelUpload, clipLinks, clipThumbUrl, retryUpload, share, thumbUrl, uploads, videoUrl } from "./api";
+import {
+  cancelUpload,
+  clipLinks,
+  clipThumbUrl,
+  retryUpload,
+  share,
+  shareYoutube,
+  thumbUrl,
+  uploads,
+  videoUrl,
+  youtube,
+  youtubeCancelSignIn,
+  youtubeSignIn,
+  youtubeSignOut,
+} from "./api";
 
 afterEach(() => clearMocks());
 
@@ -37,5 +51,26 @@ test("the upload wrappers call their commands", async () => {
     ["clip_links", { id: 2 }],
     ["cancel_upload", { id: 3 }],
     ["retry_upload", { id: 4 }],
+  ]);
+});
+
+test("the YouTube wrappers call their commands", async () => {
+  const calls: [string, unknown][] = [];
+  mockIPC((command, args) => {
+    calls.push([command, args]);
+  });
+
+  await youtube();
+  await youtubeSignIn();
+  await youtubeCancelSignIn();
+  await youtubeSignOut();
+  await shareYoutube(1, "Photo finish", "unlisted");
+
+  expect(calls).toEqual([
+    ["youtube", {}],
+    ["youtube_sign_in", {}],
+    ["youtube_cancel_sign_in", {}],
+    ["youtube_sign_out", {}],
+    ["share_youtube", { id: 1, title: "Photo finish", privacy: "unlisted" }],
   ]);
 });

@@ -40,9 +40,13 @@ Keep this file current. No changelog — git log is the history.
 | `src-tauri/src/vmaf.rs` | the VMAF pass: `args` scores an output against its source cut by the encode's pieces (same `fps`, frames paired by index; libvmaf on the logical processors, at most 16; the log is a bare file name, ffmpeg runs in the stage folder), `parse` the log into mean, 1% low and frame count, `suspect` the misalignment guards |
 | `src-tauri/src/worker.rs` | the queue's worker thread, started at launch: claims pending jobs in position order, one at a time (encode, probe, decode check, VMAF pass and its measurement, copy into `_Processed`, then `bin` when all the video's jobs are done; a re-encode takes its next setting and replaces its file at the same path); pause, resume, cancel; the `queue-changed` and `job-progress` events. Reaches ffmpeg through the `Tools` trait, so tests use a fake |
 | `src-tauri/src/media.rs` | the `media` protocol: a library video in byte ranges (only below the library folder; a binned video is found in `_Bin`) and its thumbnail, made by ffmpeg and cached by key, size and modified time; the page's URLs are `convertFileSrc("video/" + key, "media")` and `"thumb/" + key`; `clip/<job id>` is a done job's file in byte ranges and `clip-thumb/<job id>` the same as a thumbnail, cached by the id (404 with no file, or for a deleted job) |
-| `src-tauri/src/zipline.rs` | the Zipline sign-in: the server's own login in the `signin` window, its cookies exchanged for the account's upload token, kept in Windows Credential Manager (`Tokens`, a fake in tests) |
-| `src-tauri/src/zipline_upload.rs` | one file's upload to Zipline until its link opens: one request up to 95 MB, 25 MB parts above; async, so dropping it cancels; the file is opened per block, never held |
-| `src-tauri/src/share.rs` | the uploads: an in-memory list, one at a time on a thread of its own, the `uploads-changed`, `upload-progress` and `upload-ended` events; the `share_link` table |
+| `src-tauri/src/zipline.rs` | the Zipline sign-in: the server's own login in the `signin` window, its cookies exchanged for the account's upload token |
+| `src-tauri/src/zipline_upload.rs` | one file's upload to Zipline until its link opens: one request up to 95 MB, 25 MB parts above; async, so dropping it cancels |
+| `src-tauri/src/youtube.rs` | the YouTube account: Google's sign-in in the user's browser (PKCE, answered on a loopback port), the access token an upload starts with; the client ID, and the secret read at build |
+| `src-tauri/src/youtube_upload.rs` | one file's upload to YouTube: a session, one streamed request, continued after a lost connection; the title's limits |
+| `src-tauri/src/source.rs` | the file an upload sends, as a request body: opened per block, never held, refused once changed or gone |
+| `src-tauri/src/tokens.rs` | each host's stored sign-in, in Windows Credential Manager (`Tokens`, a fake in tests) |
+| `src-tauri/src/share.rs` | the uploads: an in-memory list, one at a time on a thread of its own, the `uploads-changed`, `upload-progress` and `upload-ended` events; the `share_link` table, each link with its host |
 | `src-tauri/tauri.conf.json` | the window; the per-user NSIS installer; the updater (public key, GitHub's `latest.json`) |
 | `.github/workflows/release.yml` | a `v*` tag publishes the release; a manual run builds without publishing |
 | `scripts/win.sh` | from WSL, the Rust side with the Windows toolchain: `fmt`, `check`, `test`, `build` |
@@ -54,6 +58,8 @@ Keep this file current. No changelog — git log is the history.
 (`cargo fmt --check`, `clippy -D warnings`) and `scripts/win.sh test` must pass before a commit. Biome
 formats everything but `.svelte`; Prettier formats `.svelte`, in the same style. `scripts/win.sh build`
 makes the release .exe.
+Sharing to YouTube needs `YOUTUBE_CLIENT_SECRET` set when the app is built (the release workflow takes it from
+the Actions secret of that name).
 
 To release: set `version` in `src-tauri/Cargo.toml`, commit, then tag `v<version>` and push the tag.
 The workflow refuses a tag that differs from that version. Installed copies check for the latest
@@ -62,7 +68,7 @@ release at launch and update themselves.
 ## Invariants
 
 - The page reaches Rust only through Tauri commands, events and the `media` protocol: no local
-  server, no port.
+  server, no port. The one exception: a loopback port takes Google's answer while a sign-in waits.
 - `capabilities/default.json` names `main` alone: the `signin` window shows a remote page, which must
   reach no command. The `media` protocol answers `main` alone too.
 - The updater signing key (Actions secrets `TAURI_SIGNING_PRIVATE_KEY` and its password) never

@@ -206,6 +206,18 @@ foot. It opens a list of hosts, one height a row: Zipline (the server's name, or
 - A link stays when its clip is encoded again or deleted: the host keeps the old file (a deleted clip's failed upload
   can only be removed).
 
+YouTube (its screens are still to come):
+
+- Sign in is Google's page in the user's browser (Google refuses a window inside the app), answered on a loopback port.
+  It always asks for the account: without that, signing in again can pick the one with no channel.
+- Only the upload permission, so the channel's name and the processing state can't be read or shown.
+- Sign out deletes the token here and doesn't revoke it: Google's page says that ends the project's other sign-ins too.
+- The client secret is built in and needed also to refresh; a build without it says so when YouTube is picked.
+- The link is there once the last byte is in; YouTube may still be processing.
+- A lost connection continues where YouTube stopped, so the percent can step back; after 10 minutes with nothing new
+  arriving, the upload fails.
+- No channel on the account and a signed-out refusal ask to sign in again, never Try again.
+
 ## Which stage builds what
 
 | Stage | Adds |

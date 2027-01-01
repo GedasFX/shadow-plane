@@ -17,7 +17,15 @@ afterEach(() => {
   });
 });
 
-const waiting = (id: number): Upload => ({ id, state: "waiting", error: null, sent: 0, total: 0, left_s: null });
+const waiting = (id: number): Upload => ({
+  id,
+  host: "zipline",
+  state: "waiting",
+  error: null,
+  sent: 0,
+  total: 0,
+  left_s: null,
+});
 
 // Answers by command; a thrown value rejects, as a command's error does.
 function app(answers: Record<string, (args: unknown) => unknown> = {}) {
@@ -73,8 +81,8 @@ test("only the latest load of the uploads counts", async () => {
   stop();
 });
 
-const done = { name: "Photo finish", failed: false };
-const failed = { name: "Big jump", failed: true };
+const done = { name: "Photo finish", host: "zipline", failed: false } as const;
+const failed = { name: "Big jump", host: "zipline", failed: true } as const;
 
 const focused = (has: boolean) => vi.spyOn(document, "hasFocus").mockReturnValue(has);
 const flashes = (calls: [string, unknown][]) => calls.filter(([cmd]) => cmd === "plugin:window|request_user_attention");
