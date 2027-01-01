@@ -180,19 +180,31 @@ reading Deleted, with nothing to play.
 
 ## Share
 
-From History's side panel, for a done clip with its file, its old one while it is encoded again (canvas row Q). Share is the first button at the panel's
-foot. It opens a list of hosts, one height a row: Zipline (the server's name, or "Your own server" before the first sign-in).
+From History's side panel, for a done clip with its file, its old one while it is encoded again (canvas rows Q and R).
+Share is the first button at the panel's foot. It opens a list of hosts, one height a row: Zipline (the server's name,
+or "Your own server" before the first sign-in) and YouTube ("Signed in" or "Sign in with Google").
 
 - Zipline without a sign-in asks for the server's address; Sign in opens the server's own login in a window of the app,
   which closes by itself once the account's upload token is fetched. The upload then starts. The token is
   kept in Windows Credential Manager; a sign-in given up or failed leaves the last one working. `⋯` on the Zipline row:
   Change server (signs in, uploads nothing), Sign out. `⋯` is as tall as its row.
+- YouTube's sign-in is Google's page in the user's browser (Google refuses a window inside the app), answered on a
+  loopback port. It always asks for the account: without that, signing in again can pick the one with no channel. The
+  panel says "Finish in your browser", with Cancel; closing it leaves the sign-in waiting.
+- Only the upload permission, so the channel's name and the processing state can't be read or shown.
+- YouTube's `⋯` has Sign out. It deletes the token here and doesn't revoke it: Google's page says that ends the
+  project's other sign-ins too.
+- The client secret is built in and needed also to refresh; a build without it says so when YouTube is picked.
+- Each YouTube upload asks for a title, filled from the clip, and who can watch, which starts on Public every time.
 - A **Shared** section, above the foot and only when it holds something: the upload, then the clip's links, newest first.
 - Uploading: the host, percent and time left, a thin green bar, cancel. At 100% it reads "Getting the link ready" until
-  the link opens, since Zipline answers before it has joined a file sent in parts.
+  the link opens, since Zipline answers before it has joined a file sent in parts. YouTube's link is there once the last
+  byte is in; it may still be processing.
+- A lost YouTube connection continues where it stopped, so the percent can step back; after 10 minutes with nothing new
+  arriving, the upload fails.
 - A link is copied on a click only: an upload can take hours, and the clipboard must not change under the user. The
   copy icon turns into a green check, which stays on the last link copied; a copy that fails says so on History's
-  error line.
+  error line, as a failed sign-in to YouTube does.
 - A shared clip can be shared again: a second link.
 - An upload that ends, finished or failed, shows the page's toast on any tab: "“Photo finish” uploaded to Zipline", or
   "Couldn't upload …" with no reason, since the clip has it. A cancelled one says nothing. Without the focus the taskbar
@@ -200,23 +212,13 @@ foot. It opens a list of hosts, one height a row: Zipline (the server's name, or
 - A copied link shows "Link copied". An error toast has a warning sign; the trash can is Discard's.
 - One upload at a time, beside the encodes; the next clip's reads "Waiting". Closing the app drops them; a new try starts
   from zero.
-- Failed: the reason in red, Try again and Remove. A refused token: "You were signed out", Sign in again.
-- A link is stored once it opens; after 10 minutes without, the upload fails. An upload whose clip is encoded again
-  or deleted under it fails too, and holds up neither.
+- Failed: the reason in red, Try again and Remove. Signed out, or no channel on the account: Sign in again and Remove,
+  never Try again. After signing in, the upload goes
+  again with its title and audience.
+- A Zipline link is stored once it opens; after 10 minutes without, the upload fails. An upload whose clip is encoded
+  again or deleted under it fails too, and holds up neither.
 - A link stays when its clip is encoded again or deleted: the host keeps the old file (a deleted clip's failed upload
   can only be removed).
-
-YouTube (its screens are still to come):
-
-- Sign in is Google's page in the user's browser (Google refuses a window inside the app), answered on a loopback port.
-  It always asks for the account: without that, signing in again can pick the one with no channel.
-- Only the upload permission, so the channel's name and the processing state can't be read or shown.
-- Sign out deletes the token here and doesn't revoke it: Google's page says that ends the project's other sign-ins too.
-- The client secret is built in and needed also to refresh; a build without it says so when YouTube is picked.
-- The link is there once the last byte is in; YouTube may still be processing.
-- A lost connection continues where YouTube stopped, so the percent can step back; after 10 minutes with nothing new
-  arriving, the upload fails.
-- No channel on the account and a signed-out refusal ask to sign in again, never Try again.
 
 ## Which stage builds what
 

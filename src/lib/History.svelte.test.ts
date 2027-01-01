@@ -17,7 +17,7 @@ afterEach(async () => {
   await new Promise((done) => setTimeout(done));
   clearMocks();
   store.videos = [];
-  Object.assign(shares, { uploads: [], error: "" });
+  Object.assign(shares, { uploads: [], youtube: { available: true, signed_in: false }, error: "" });
 });
 
 const today = (hour: number, minute = 0) => {
@@ -467,6 +467,43 @@ test("share is first at the panel's foot, only for a clip with a file, and shows
 
   shares.uploads = [{ id: 1, host: "zipline", state: "waiting", error: null, sent: 0, total: 0, left_s: null }];
   expect(await within(panel).findByRole("region", { name: "Shared" })).toBeTruthy();
+});
+
+test("YouTube's title starts as the clip's, or its file's name without one", async () => {
+  app(() => [row(1, { title: "Photo finish" }), row(2, { title: "", file_name: "Big jump.mp4" })]);
+  shares.youtube = { available: true, signed_in: true };
+  render(History);
+
+  for (const [clip, title] of [
+    ["Photo finish", "Photo finish"],
+    ["Big jump.mp4", "Big jump"],
+  ]) {
+    await pick(clip);
+    await fireEvent.click(screen.getByRole("button", { name: "Share" }));
+    await fireEvent.click(screen.getByRole("button", { name: "YouTube Signed in" }));
+    expect((screen.getByLabelText("Title") as HTMLInputElement).value).toBe(title);
+  }
+});
+
+test("signing in again from the Shared section shows the browser note at the foot", async () => {
+  let finish: (done: boolean) => void = () => {};
+  mockIPC(
+    (cmd) => {
+      if (cmd === "history") return rows;
+      if (cmd === "clip_links") return [];
+      if (cmd === "youtube_sign_in") return new Promise((done) => (finish = done));
+    },
+    { shouldMockEvents: true },
+  );
+  const failed = { state: "failed", error: "youtube.sign_in.refused", sent: 0, total: 0, left_s: null } as const;
+  shares.uploads = [{ id: 1, host: "youtube", ...failed }];
+  render(History);
+  await pick("Photo finish");
+
+  await fireEvent.click(screen.getByRole("button", { name: "Sign in again" }));
+
+  expect(screen.getByRole("group", { name: "Sign in to YouTube" })).toBeTruthy();
+  finish(false);
 });
 
 test("opening Share closes the delete question, and picking another clip closes Share", async () => {

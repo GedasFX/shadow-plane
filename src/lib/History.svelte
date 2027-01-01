@@ -288,7 +288,12 @@
       <div class="foot">
         {#if canPlay(picked)}
           {#key picked.id}
-            <ShareMenu id={picked.id} shown={onscreen} onopen={() => (confirmingId = null)} />
+            <ShareMenu
+              id={picked.id}
+              title={picked.title || picked.file_name.replace(/\.mp4$/i, "")}
+              shown={onscreen}
+              onopen={() => (confirmingId = null)}
+            />
           {/key}
         {/if}
         {#if picked.size !== null && !picked.deleted}

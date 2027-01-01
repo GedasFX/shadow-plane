@@ -2,7 +2,7 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
 import { afterEach, expect, test, vi } from "vitest";
 import ShareMenu from "./ShareMenu.svelte";
-import { store } from "./shares.svelte";
+import { signInAgain, store } from "./shares.svelte";
 
 afterEach(() => {
   cleanup();
@@ -10,7 +10,11 @@ afterEach(() => {
   Object.assign(store, {
     uploads: [],
     zipline: { server: null, signed_in: false },
+    youtube: { available: true, signed_in: false },
     signingIn: false,
+    youtubeSigningIn: false,
+    browser: null,
+    retrying: null,
     signInError: "",
     error: "",
   });
@@ -23,6 +27,7 @@ function app(answers: Record<string, () => unknown> = {}) {
   mockIPC((cmd, args) => {
     calls.push([cmd, args]);
     if (cmd === "zipline") return { server, signed_in: true };
+    if (cmd === "youtube") return { available: true, signed_in: true };
 
     return answers[cmd]?.();
   });
@@ -31,7 +36,7 @@ function app(answers: Record<string, () => unknown> = {}) {
 }
 
 const show = (props: { shown?: boolean; onopen?: () => void } = {}) =>
-  render(ShareMenu, { id: 3, shown: true, onopen: () => {}, ...props });
+  render(ShareMenu, { id: 3, title: "Photo finish", shown: true, onopen: () => {}, ...props });
 
 const button = (name: string | RegExp) => screen.getByRole("button", { name }) as HTMLButtonElement;
 const open = () => fireEvent.click(button("Share"));
@@ -144,6 +149,7 @@ test("signed out there are no options, and a clip being uploaded can't be again"
   store.uploads = [{ id: 3, host: "zipline", state: "waiting", error: null, sent: 0, total: 0, left_s: null }];
 
   await vi.waitFor(() => expect(button(/Zipline Already uploading/).disabled).toBe(true));
+  expect(button(/YouTube Already uploading/).disabled).toBe(true);
 });
 
 test("Escape, a click outside and leaving the tab close the menu", async () => {
@@ -162,6 +168,199 @@ test("Escape, a click outside and leaving the tab close the menu", async () => {
   expect(menu()).toBeNull();
 
   await open();
-  await rerender({ id: 3, shown: false, onopen });
+  await rerender({ id: 3, title: "Photo finish", shown: false, onopen });
   expect(menu()).toBeNull();
+});
+
+const signedIn = () => (store.youtube = { available: true, signed_in: true });
+const title = () => screen.getByLabelText("Title") as HTMLInputElement;
+const radio = (name: string) => screen.getByRole("radio", { name }) as HTMLInputElement;
+
+// A YouTube sign-in that waits until `finish`.
+function waitingSignIn() {
+  let finish: (done: boolean) => void = () => {};
+  const calls = app({ youtube_sign_in: () => new Promise((done) => (finish = done)) });
+
+  return { calls, finish: (done: boolean) => finish(done) };
+}
+
+const browserNote = () => screen.queryByRole("group", { name: "Sign in to YouTube" });
+
+test("signed out, YouTube's row opens Google's sign-in, then the upload form", async () => {
+  const { finish } = waitingSignIn();
+  show();
+  await open();
+  expect(screen.queryByRole("button", { name: "YouTube options" })).toBeNull();
+
+  await fireEvent.click(button("YouTube Sign in with Google"));
+  expect(screen.getByText("Finish in your browser")).toBeTruthy();
+  finish(true);
+
+  expect(await screen.findByRole("form", { name: "Upload to YouTube" })).toBeTruthy();
+  expect(title().value).toBe("Photo finish");
+});
+
+test("the browser note cancels the sign-in and goes back to the hosts", async () => {
+  const { calls, finish } = waitingSignIn();
+  show();
+  await open();
+  await fireEvent.click(button("YouTube Sign in with Google"));
+
+  await fireEvent.click(button("Cancel"));
+  finish(false);
+
+  expect(calls.map(([cmd]) => cmd)).toEqual(["youtube_sign_in", "youtube_cancel_sign_in"]);
+  expect(browserNote()).toBeNull();
+  expect(screen.getByRole("group", { name: "Share to" })).toBeTruthy();
+});
+
+test("a sign-in outlives the closed menu, and the row shows it again without asking twice", async () => {
+  const { calls, finish } = waitingSignIn();
+  show();
+  await open();
+  await fireEvent.click(button("YouTube Sign in with Google"));
+
+  await fireEvent.keyDown(window, { key: "Escape" });
+  expect(browserNote()).toBeNull();
+  await open();
+  await fireEvent.click(button("YouTube Sign in with Google"));
+  expect(browserNote()).toBeTruthy();
+  await fireEvent.click(document.body);
+  finish(true);
+
+  await vi.waitFor(() => expect(store.youtube.signed_in).toBe(true));
+  expect(screen.queryByRole("form")).toBeNull();
+  expect(calls.filter(([cmd]) => cmd === "youtube_sign_in")).toHaveLength(1);
+});
+
+test.each([3, 4])("a waiting sign-in picked from clip %i's new menu ends in its form", async (id) => {
+  const { calls, finish } = waitingSignIn();
+  const first = show();
+  await open();
+  await fireEvent.click(button("YouTube Sign in with Google"));
+  first.unmount();
+
+  render(ShareMenu, { id, title: "Big jump", shown: true, onopen: () => {} });
+  await open();
+  await fireEvent.click(button("YouTube Sign in with Google"));
+  expect(browserNote()).toBeTruthy();
+  finish(true);
+
+  expect(await screen.findByRole("form", { name: "Upload to YouTube" })).toBeTruthy();
+  expect(title().value).toBe("Big jump");
+  expect(calls.filter(([cmd]) => cmd === "youtube_sign_in")).toHaveLength(1);
+});
+
+const failedOn = (host: "zipline" | "youtube") =>
+  ({ id: 3, host, state: "failed", error: `${host}.sign_in.missing`, sent: 0, total: 0, left_s: null }) as const;
+
+test.each([
+  ["removed before the pick", [], []],
+  ["replaced before the pick", [failedOn("zipline")], [failedOn("zipline")]],
+  ["removed after the pick", [failedOn("youtube")], []],
+  ["replaced after the pick", [failedOn("youtube")], [failedOn("zipline")]],
+])("a retry's upload %s: the sign-in ends in the form, with no retry", async (_, atPick, atEnd) => {
+  const { calls, finish } = waitingSignIn();
+  signedIn();
+  store.uploads = [failedOn("youtube")];
+  show();
+  const again = signInAgain(3, "youtube");
+  await fireEvent.click(document.body);
+
+  store.uploads = atPick;
+  await open();
+  await fireEvent.click(button("YouTube Signed in"));
+  store.uploads = atEnd;
+  finish(true);
+  await again;
+
+  expect(await screen.findByRole("form", { name: "Upload to YouTube" })).toBeTruthy();
+  expect(calls.map(([cmd]) => cmd)).not.toContain("retry_upload");
+});
+
+test("a sign-in that will retry the clip's upload ends in no form", async () => {
+  const { calls, finish } = waitingSignIn();
+  signedIn();
+  store.uploads = [failedOn("youtube")];
+  show();
+  const again = signInAgain(3, "youtube");
+
+  await fireEvent.click(document.body);
+  await open();
+  await fireEvent.click(button("YouTube Signed in"));
+  expect(browserNote()).toBeTruthy();
+  finish(true);
+  await again;
+
+  expect(screen.queryByRole("form")).toBeNull();
+  expect(screen.queryByRole("group")).toBeNull();
+  expect(calls.map(([cmd]) => cmd)).toEqual(["youtube_sign_in", "youtube", "retry_upload"]);
+});
+
+test("signed in, the form uploads with the typed title and who can watch, which starts on Public", async () => {
+  const calls = app();
+  signedIn();
+  show();
+  await open();
+  await fireEvent.click(button("YouTube Signed in"));
+  expect(radio("Public").checked).toBe(true);
+  expect(screen.getByText("Anyone can find it")).toBeTruthy();
+
+  await fireEvent.input(title(), { target: { value: "Close one" } });
+  await fireEvent.click(radio("Unlisted"));
+  expect(screen.getByText("Anyone with the link")).toBeTruthy();
+  await fireEvent.click(button("Upload"));
+
+  await vi.waitFor(() => expect(screen.queryByRole("form")).toBeNull());
+  expect(calls).toEqual([["share_youtube", { id: 3, title: "Close one", privacy: "unlisted" }]]);
+  await open();
+  await fireEvent.click(button("YouTube Signed in"));
+  expect(radio("Public").checked).toBe(true);
+  expect(title().value).toBe("Photo finish");
+});
+
+test("a refused title says why in the form", async () => {
+  app({
+    share_youtube: () => {
+      throw "youtube.title.characters";
+    },
+  });
+  signedIn();
+  show();
+  await open();
+  await fireEvent.click(button("YouTube Signed in"));
+
+  await fireEvent.click(button("Upload"));
+
+  expect((await screen.findByRole("alert")).textContent).toBe("The title can't have < or >");
+  await fireEvent.click(button("Back"));
+  await fireEvent.click(button("YouTube Signed in"));
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("YouTube's options sign out", async () => {
+  const calls = app();
+  signedIn();
+  show();
+  await open();
+  await fireEvent.click(button("YouTube options"));
+  await fireEvent.click(button("Back"));
+  await fireEvent.click(button("YouTube options"));
+
+  await fireEvent.click(button("Sign out"));
+
+  expect(calls[0][0]).toBe("youtube_sign_out");
+});
+
+test("a build without Google's secret says so when YouTube is picked", async () => {
+  const calls = app();
+  store.youtube = { available: false, signed_in: false };
+  show();
+  await open();
+
+  await fireEvent.click(button("YouTube Sign in with Google"));
+
+  expect(store.error).toBe("youtube.secret.missing");
+  expect(screen.queryByRole("group")).toBeNull();
+  expect(calls).toEqual([]);
 });

@@ -38,6 +38,15 @@ test.each([
   ["upload.file.changed", "The clip was encoded again"],
   ["zipline.sign_in.open", "The sign-in window is already open"],
   ["upload.clip.active", "Already uploading"],
+  ["youtube.secret.missing", "This build can't upload to YouTube"],
+  ["youtube.sign_in.missing", "You were signed out"],
+  ["youtube.sign_in.refused", "You were signed out"],
+  ["youtube.sign_in.open", "The sign-in is already open in your browser"],
+  ["youtube.channel.missing", "No YouTube channel on this account"],
+  ["youtube.upload.limit", "YouTube takes no more uploads today"],
+  ["youtube.server.unreachable", "YouTube can't be reached"],
+  ["youtube.title.length", "The title needs 1 to 100 characters"],
+  ["youtube.title.characters", "The title can't have < or >"],
   ["Quota exceeded", "Quota exceeded"],
 ])("%s reads %s", (code, words) => {
   expect(failureText(code)).toBe(words);
@@ -46,6 +55,10 @@ test.each([
 test("a signed-out failure offers the sign-in, any other another try, a deleted clip's neither", () => {
   expect(failureActions("zipline.token.refused", false)).toEqual({ signIn: true, retry: false });
   expect(failureActions("zipline.sign_in.missing", false)).toEqual({ signIn: true, retry: false });
+  expect(failureActions("youtube.sign_in.refused", false)).toEqual({ signIn: true, retry: false });
+  expect(failureActions("youtube.sign_in.missing", false)).toEqual({ signIn: true, retry: false });
+  expect(failureActions("youtube.channel.missing", false)).toEqual({ signIn: true, retry: false });
+  expect(failureActions("youtube.upload.limit", false)).toEqual({ signIn: false, retry: true });
   expect(failureActions("upload.file.gone", false)).toEqual({ signIn: false, retry: true });
   expect(failureActions("zipline.token.refused", true)).toEqual({ signIn: false, retry: false });
   expect(failureActions("upload.file.gone", true)).toEqual({ signIn: false, retry: false });
@@ -67,4 +80,20 @@ test("the toast names the one upload that ended, and counts several", () => {
   expect(endedNotice([done, failed, done])).toEqual({ kind: "saved", text: "2 clips uploaded to Zipline, 1 failed" });
   expect(endedNotice([failed, done])).toEqual({ kind: "saved", text: "1 clip uploaded to Zipline, 1 failed" });
   expect(endedNotice([failed, failed])).toEqual({ kind: "error", text: "Couldn't upload 2 clips to Zipline" });
+});
+
+test("the toast names the host the uploads went to, and none when they went to both", () => {
+  const youtube = { name: "Photo finish", host: "youtube", failed: false } as const;
+  const zipline = { name: "Big jump", host: "zipline", failed: false } as const;
+
+  expect(endedNotice([youtube]).text).toBe("“Photo finish” uploaded to YouTube");
+  expect(endedNotice([youtube, youtube]).text).toBe("2 clips uploaded to YouTube");
+  expect(endedNotice([youtube, zipline]).text).toBe("2 clips uploaded");
+  expect(endedNotice([youtube, { ...zipline, failed: true }]).text).toBe("1 clip uploaded, 1 failed");
+  expect(
+    endedNotice([
+      { ...youtube, failed: true },
+      { ...zipline, failed: true },
+    ]).text,
+  ).toBe("Couldn't upload 2 clips");
 });

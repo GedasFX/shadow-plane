@@ -1,7 +1,7 @@
 <script lang="ts">
   import { clipLinks, type Link } from "./api";
   import { whenText } from "./history";
-  import { failureActions, failureText, HOST, percentOf, uploadText } from "./share";
+  import { failureActions, failureText, HOSTS, percentOf, uploadText } from "./share";
   import { cancel, copyLink, retry, signInAgain, store } from "./shares.svelte";
 
   type Props = {
@@ -69,11 +69,13 @@
       {@const actions = failureActions(error, deleted)}
       <div class="line">
         <span class="what">
-          <span class="host">{HOST}</span>
+          <span class="host">{HOSTS[current.host]}</span>
           <span class="error">{failureText(error)}</span>
         </span>
         {#if actions.signIn}
-          <button class="again" disabled={store.signingIn} onclick={() => signInAgain(id)}>Sign in again</button>
+          {@const host = current.host}
+          {@const waiting = host === "youtube" ? store.youtubeSigningIn : store.signingIn}
+          <button class="again" disabled={waiting} onclick={() => signInAgain(id, host)}>Sign in again</button>
         {/if}
         {#if actions.retry}
           {@render act("Try again", "M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5", () => retry(id))}
@@ -84,7 +86,7 @@
       <div class="upload">
         <div class="line">
           <span class="what">
-            <span class="host">{HOST}</span>
+            <span class="host">{HOSTS[current.host]}</span>
             <span class="mono">{uploadText(current)}</span>
           </span>
           {@render remove("Cancel the upload")}
@@ -101,7 +103,9 @@
       {@const copied = store.copied === link.url}
       <div class="line">
         <span class="what">
-          <span class="host">{HOST} <span class="when">· {whenText(link.created_at, new Date())}</span></span>
+          <span class="host"
+            >{HOSTS[link.host]} <span class="when">· {whenText(link.created_at, new Date())}</span></span
+          >
           <span class="mono url">{link.url}</span>
         </span>
         {#if copied}

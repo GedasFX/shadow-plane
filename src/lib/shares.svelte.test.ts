@@ -2,7 +2,19 @@ import { emit } from "@tauri-apps/api/event";
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Upload } from "./api";
-import { copyLink, follow, signIn, signInAgain, signOut, store, upload } from "./shares.svelte";
+import {
+  cancelYoutubeSignIn,
+  copyLink,
+  follow,
+  signIn,
+  signInAgain,
+  signInYoutube,
+  signOut,
+  signOutYoutube,
+  store,
+  upload,
+  uploadYoutube,
+} from "./shares.svelte";
 
 afterEach(() => {
   clearMocks();
@@ -10,7 +22,11 @@ afterEach(() => {
   Object.assign(store, {
     uploads: [],
     zipline: { server: null, signed_in: false },
+    youtube: { available: true, signed_in: false },
     signingIn: false,
+    youtubeSigningIn: false,
+    browser: null,
+    retrying: null,
     signInError: "",
     copied: null,
     error: "",
@@ -33,6 +49,7 @@ function app(answers: Record<string, (args: unknown) => unknown> = {}) {
   const defaults: Record<string, () => unknown> = {
     uploads: () => [],
     zipline: () => ({ server: "https://files.example.com", signed_in: true }),
+    youtube: () => ({ available: true, signed_in: true }),
   };
   mockWindows("main");
   mockIPC(
@@ -55,6 +72,7 @@ test("follow loads the uploads and the sign-in, then keeps them current", async 
   const stop = await follow(() => {});
   expect(store.uploads).toEqual([waiting(1)]);
   expect(store.zipline).toEqual({ server: "https://files.example.com", signed_in: true });
+  expect(store.youtube).toEqual({ available: true, signed_in: true });
 
   await emit("upload-progress", { id: 1, sent: 5, total: 10, left_s: 3 });
   await vi.waitFor(() => expect(store.uploads[0]).toEqual({ ...waiting(1), sent: 5, total: 10, left_s: 3 }));
@@ -191,7 +209,7 @@ test("signing in again uses the stored address and retries the upload", async ()
   const calls = app({ zipline_sign_in: () => true });
   store.zipline = { server: "https://files.example.com", signed_in: true };
 
-  await signInAgain(4);
+  await signInAgain(4, "zipline");
 
   expect(made(calls)).toEqual([
     ["zipline_sign_in", { server: "https://files.example.com" }],
@@ -214,4 +232,91 @@ test("signing out reads the sign-in again, and a refused action shows its error"
 
   await upload(1);
   expect(store.error).toBe("job.clip.deleted");
+});
+
+test("a YouTube sign-in marks the clip's browser note while it waits", async () => {
+  let finish: (done: boolean) => void = () => {};
+  const calls = app({ youtube_sign_in: () => new Promise((done) => (finish = done)) });
+
+  const signing = signInYoutube(3);
+  expect(store.youtubeSigningIn).toBe(true);
+  expect(store.browser).toBe(3);
+
+  finish(true);
+
+  expect(await signing).toBe(true);
+  expect(store.youtubeSigningIn).toBe(false);
+  expect(store.youtube.signed_in).toBe(true);
+  expect(made(calls).map(([cmd]) => cmd)).toEqual(["youtube_sign_in", "youtube"]);
+});
+
+test("signing in to YouTube again retries the upload, unless the sign-in is given up", async () => {
+  let done = false;
+  const calls = app({ youtube_sign_in: () => done });
+  store.uploads = [{ ...waiting(4), host: "youtube", state: "failed" }];
+
+  await signInAgain(4, "youtube");
+  expect(made(calls).map(([cmd]) => cmd)).toEqual(["youtube_sign_in"]);
+
+  done = true;
+  await signInAgain(4, "youtube");
+
+  expect(made(calls).at(-1)).toEqual(["retry_upload", { id: 4 }]);
+});
+
+test.each([
+  ["removed", []],
+  ["replaced by Zipline's", [{ ...waiting(4), state: "failed" as const }]],
+])("a failed upload %s during the sign-in isn't retried", async (_, uploads) => {
+  let finish: (done: boolean) => void = () => {};
+  const calls = app({ youtube_sign_in: () => new Promise((done) => (finish = done)) });
+  store.uploads = [{ ...waiting(4), host: "youtube", state: "failed" }];
+  const again = signInAgain(4, "youtube");
+
+  store.uploads = uploads;
+  finish(true);
+  await again;
+
+  expect(made(calls).map(([cmd]) => cmd)).toEqual(["youtube_sign_in", "youtube"]);
+});
+
+test("a refused YouTube sign-in goes to the error line", async () => {
+  app({
+    youtube_sign_in: () => {
+      throw "youtube.server.unreachable";
+    },
+  });
+
+  expect(await signInYoutube(3)).toBe(false);
+
+  expect(store.error).toBe("youtube.server.unreachable");
+  expect(store.youtubeSigningIn).toBe(false);
+});
+
+test("a YouTube upload gives its refusal back, and signing out reads the sign-in again", async () => {
+  let refuse = true;
+  const calls = app({
+    youtube: () => ({ available: true, signed_in: false }),
+    share_youtube: () => {
+      if (refuse) throw "youtube.title.characters";
+    },
+  });
+
+  expect(await uploadYoutube(1, "a < b", "public")).toBe("youtube.title.characters");
+  expect(store.error).toBe("");
+  refuse = false;
+  expect(await uploadYoutube(1, "Photo finish", "unlisted")).toBe("");
+
+  store.youtube = { available: true, signed_in: true };
+  await signOutYoutube();
+  await cancelYoutubeSignIn();
+
+  expect(store.youtube.signed_in).toBe(false);
+  expect(made(calls).map(([cmd]) => cmd)).toEqual([
+    "share_youtube",
+    "share_youtube",
+    "youtube_sign_out",
+    "youtube",
+    "youtube_cancel_sign_in",
+  ]);
 });
