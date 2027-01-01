@@ -1,7 +1,9 @@
 // Sharing a done clip: one upload at a time, in the order asked, and the links they gave. The list
 // lives in memory, so closing the app drops it; only the links are stored.
 
+use crate::clip_name;
 use crate::jobs;
+use crate::review::file_of;
 use crate::settings;
 use crate::source::{Sent, Source};
 use crate::tokens::Tokens;
@@ -9,7 +11,8 @@ use crate::trim::{self, Cut, Trimmed};
 use crate::youtube::Google;
 use crate::youtube_upload::{self, Privacy, Video};
 use crate::zipline_upload;
-use rusqlite::Connection;
+use chrono::NaiveDate;
+use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -157,6 +160,22 @@ fn library(conn: &Connection) -> Result<PathBuf, String> {
     let root = settings::get(conn, settings::LIBRARY).map_err(|e| e.to_string())?;
 
     Ok(root.ok_or("No library folder chosen yet")?.into())
+}
+
+// The day a clip's original was recorded; None once it has left the index.
+fn recorded_on(conn: &Connection, id: i64) -> rusqlite::Result<Option<NaiveDate>> {
+    let Some(job) = jobs::get(conn, id)? else {
+        return Ok(None);
+    };
+    let modified_ms = conn
+        .query_row(
+            "SELECT modified_ms FROM source WHERE path = ?1",
+            [&job.key],
+            |row| row.get(0),
+        )
+        .optional()?;
+
+    Ok(modified_ms.map(|ms| clip_name::recorded(file_of(&job.key), ms).0.date()))
 }
 
 // A clip's finished file; refused once the clip is deleted.
@@ -423,10 +442,13 @@ impl Shares {
                 let trimmed = self.trimmed(id, &clip).await?;
                 let path = trimmed.as_ref().map_or(clip, |t| t.0.clone());
 
+                let recorded_on = recorded_on(&self.shared.db.lock().unwrap(), id);
+
                 let request = youtube_upload::Upload {
                     google: youtube.google.clone(),
                     refresh_token,
                     video: video.clone(),
+                    recorded_on: recorded_on.map_err(|e| e.to_string())?,
                     source: self.source(id, path).await?,
                     sent: self.sent(id),
                     limits: youtube.limits,
@@ -990,6 +1012,38 @@ mod tests {
     fn youtube_gets_the_finished_clip_for_a_join_or_without_the_original() {
         assert_eq!(sent_to_youtube("", &[(1.0, 2.0), (3.0, 4.0)]), bytes(100));
         assert_eq!(sent_to_youtube("elsewhere", &[(2.0, 4.0)]), bytes(100));
+    }
+
+    #[test]
+    fn youtube_is_told_the_day_the_original_was_recorded() {
+        let described = |indexed: bool| {
+            let (google, requests) = youtube::server(|_| youtube::done());
+            let setup = setup_both("http://127.0.0.1:1", None, &google, Some("refresh"));
+            let sql = "INSERT INTO decision (source, action, decided_at) VALUES ('PEAK/PEAK 2026.12.30 - 23.59.55.02.DVR.mp4', 'queue', '2027-01-01');
+                 UPDATE clip SET decision_source = 'PEAK/PEAK 2026.12.30 - 23.59.55.02.DVR.mp4' WHERE id = 1;";
+            setup.db.lock().unwrap().execute_batch(sql).unwrap();
+            if indexed {
+                let sql = "INSERT INTO source (path, size, modified_ms, duration_s, width, height, fps, video_bps) VALUES ('PEAK/PEAK 2026.12.30 - 23.59.55.02.DVR.mp4', 1, 1, 6, 320, 180, 30, 1)";
+                setup.db.lock().unwrap().execute(sql, []).unwrap();
+            }
+            setup
+                .shares
+                .share_youtube(1, "Photo finish", Privacy::Public)
+                .unwrap();
+
+            setup.shares.run_next();
+
+            let start = requests
+                .try_iter()
+                .find(|r| r.line().starts_with("POST /upload"))
+                .unwrap();
+            let about: serde_json::Value = serde_json::from_slice(&start.body).unwrap();
+
+            about["snippet"]["description"].clone()
+        };
+
+        assert_eq!(described(true), "Originally recorded at 2026-12-30");
+        assert_eq!(described(false), "");
     }
 
     #[test]

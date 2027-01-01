@@ -196,6 +196,8 @@ or "Your own server" before the first sign-in) and YouTube ("Signed in" or "Sign
   project's other sign-ins too.
 - The client secret is built in and needed also to refresh; a build without it says so when YouTube is picked.
 - Each YouTube upload asks for a title, filled from the clip, and who can watch, which starts on Public every time.
+- Its description says "Originally recorded at 2026-12-30": the day in the original's file name, else its modified time. An
+  original that has left the index leaves it empty.
 - YouTube gets the original recording, trimmed without re-encoding, for a clip of one piece whose original is in the
   library or `_Bin`; any other sends the finished clip, as Zipline always does. No setting. The form says which; the
   upload's turn decides again.

@@ -3,6 +3,7 @@
 
 use crate::source::{self, Sent, Source, TYPE};
 use crate::youtube::{self, Google};
+use chrono::NaiveDate;
 use reqwest::{Client, Response, StatusCode, header};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -80,6 +81,8 @@ pub struct Upload {
     pub google: Arc<Google>,
     pub refresh_token: String,
     pub video: Video,
+    // The day its original was recorded, for the description.
+    pub recorded_on: Option<NaiveDate>,
     pub source: Arc<Source>,
     pub sent: Sent,
     pub limits: Limits,
@@ -103,8 +106,15 @@ impl Upload {
             "{}/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status",
             self.google.api_url
         );
+        let description = self
+            .recorded_on
+            .map_or(String::new(), |day| format!("Originally recorded at {day}"));
         let about = json!({
-            "snippet": { "title": self.video.title, "categoryId": CATEGORY },
+            "snippet": {
+                "title": self.video.title,
+                "description": description,
+                "categoryId": CATEGORY,
+            },
             "status": { "privacyStatus": self.video.privacy, "selfDeclaredMadeForKids": false },
         });
         let request = client
@@ -373,6 +383,7 @@ pub mod tests {
                 google: Arc::new(google(server)),
                 refresh_token: "refresh".to_string(),
                 video: Video::new("Photo finish", Privacy::Unlisted)?,
+                recorded_on: NaiveDate::from_ymd_opt(2026, 12, 30),
                 source: Arc::new(Source::open(path).await?),
                 sent: Arc::new(move |n| told.lock().unwrap().push(n)),
                 limits,
@@ -407,7 +418,11 @@ pub mod tests {
         assert_eq!(start.header("x-upload-content-type"), Some("video/mp4"));
         let about: Value = serde_json::from_slice(&start.body).unwrap();
         let expected = json!({
-            "snippet": { "title": "Photo finish", "categoryId": "20" },
+            "snippet": {
+                "title": "Photo finish",
+                "description": "Originally recorded at 2026-12-30",
+                "categoryId": "20",
+            },
             "status": { "privacyStatus": "unlisted", "selfDeclaredMadeForKids": false },
         });
         assert_eq!(about, expected);
@@ -546,6 +561,7 @@ pub mod tests {
                 google: Arc::new(google(&server)),
                 refresh_token: "refresh".to_string(),
                 video: Video::new("Photo finish", Privacy::Public)?,
+                recorded_on: NaiveDate::from_ymd_opt(2026, 12, 30),
                 source: Arc::new(Source::open(path).await?),
                 sent: Arc::new(|_| std::thread::sleep(impatient().give_up / 2)),
                 limits: impatient(),
@@ -651,6 +667,7 @@ pub mod tests {
                 google: Arc::new(google(&server)),
                 refresh_token: "refresh".to_string(),
                 video: Video::new("Photo finish", Privacy::Public)?,
+                recorded_on: NaiveDate::from_ymd_opt(2026, 12, 30),
                 source: Arc::new(Source::open(path).await?),
                 sent: Arc::new(move |_| {
                     let _ = std::fs::remove_file(&gone);
