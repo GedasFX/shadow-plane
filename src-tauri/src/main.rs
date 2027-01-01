@@ -17,18 +17,23 @@ mod media;
 mod quality;
 mod review;
 mod settings;
+mod share;
 mod verify;
 mod vmaf;
 mod worker;
+mod zipline;
+mod zipline_upload;
 
 use rusqlite::Connection;
+use share::Shares;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use tauri::{Emitter, Manager, State};
+use tauri::{Emitter, Manager, State, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_updater::UpdaterExt;
 use worker::{Event, Worker};
+use zipline::Tokens;
 
 struct Db(Arc<Mutex<Connection>>);
 
@@ -255,6 +260,54 @@ fn show_in_folder(db: State<Db>, id: i64) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn zipline(app: tauri::AppHandle, db: State<Db>) -> Result<zipline::Status, String> {
+    let credential = zipline::Credential(app.config().identifier.clone());
+    zipline::status(&db.0.lock().unwrap(), &credential)
+}
+
+// Async: a window opened by a command on the main thread deadlocks on Windows.
+#[tauri::command]
+async fn zipline_sign_in(app: tauri::AppHandle, server: String) -> Result<bool, String> {
+    let work = tauri::async_runtime::spawn_blocking(move || {
+        zipline::sign_in(&app, &app.state::<Db>().0, &server)
+    });
+
+    work.await.map_err(|e| e.to_string())?
+}
+
+// Forgets the token; the server's address stays.
+#[tauri::command]
+fn zipline_sign_out(app: tauri::AppHandle) -> Result<(), String> {
+    zipline::Credential(app.config().identifier.clone()).delete()
+}
+
+// Uploads a done clip to Zipline, after those already waiting.
+#[tauri::command]
+fn share(shares: State<Shares>, id: i64) -> Result<(), String> {
+    shares.share(id)
+}
+
+#[tauri::command]
+fn uploads(shares: State<Shares>) -> Vec<share::Upload> {
+    shares.uploads()
+}
+
+#[tauri::command]
+fn clip_links(db: State<Db>, id: i64) -> Result<Vec<share::Link>, String> {
+    share::links(&db.0.lock().unwrap(), id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn cancel_upload(shares: State<Shares>, id: i64) {
+    shares.cancel(id);
+}
+
+#[tauri::command]
+fn retry_upload(shares: State<Shares>, id: i64) {
+    shares.retry(id);
+}
+
 // Async, so the dialog blocks a worker thread rather than the window's.
 #[tauri::command]
 async fn choose_library(
@@ -296,6 +349,10 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         // Library videos and their thumbnails for the page, read on a thread meant for blocking work.
         .register_asynchronous_uri_scheme_protocol("media", |ctx, request, responder| {
+            if let Some(refused) = media::refusal(ctx.webview_label()) {
+                return responder.respond(refused);
+            }
+
             let app = ctx.app_handle().clone();
             tauri::async_runtime::spawn_blocking(move || {
                 let db = app.state::<Db>();
@@ -315,6 +372,11 @@ fn main() {
                 responder.respond(media::respond(root, cache, &request, ffmpeg::frame, output));
             });
         })
+        .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, WindowEvent::Destroyed) {
+                zipline::close_sign_in(window.app_handle());
+            }
+        })
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
@@ -322,7 +384,20 @@ fn main() {
             let db = Arc::new(Mutex::new(conn));
             app.manage(Db(db.clone()));
             app.manage(Scanning(Mutex::new(())));
+            app.manage(zipline::SigningIn::default());
             app.manage(Thumbnails(app.path().app_cache_dir()?.join("thumbnails")));
+
+            let handle = app.handle().clone();
+            let tokens = zipline::Credential(app.config().identifier.clone());
+            let shares = Shares::new(db.clone(), tokens, Default::default(), move |event| {
+                let _ = match event {
+                    share::Event::Changed => handle.emit("uploads-changed", ()),
+                    share::Event::Progress(progress) => handle.emit("upload-progress", progress),
+                    share::Event::Ended(ended) => handle.emit("upload-ended", ended),
+                };
+            });
+            shares.spawn();
+            app.manage(shares);
 
             let handle = app.handle().clone();
             let emit = move |event| {
@@ -360,7 +435,15 @@ fn main() {
             resume,
             cancel_job,
             play,
-            show_in_folder
+            show_in_folder,
+            zipline,
+            zipline_sign_in,
+            zipline_sign_out,
+            share,
+            uploads,
+            clip_links,
+            cancel_upload,
+            retry_upload
         ])
         .run(tauri::generate_context!())
         .expect("Shadow Plane failed to start");

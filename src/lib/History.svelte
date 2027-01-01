@@ -22,6 +22,10 @@
     whenText,
   } from "./history";
   import { AGAIN, encodingAgain } from "./jobs";
+  import { failureText } from "./share";
+  import Shared from "./Shared.svelte";
+  import ShareMenu from "./ShareMenu.svelte";
+  import { store as shares } from "./shares.svelte";
   import { store } from "./videos.svelte";
   import { fileName, formatLength } from "./library";
 
@@ -36,7 +40,9 @@
   let root: HTMLElement;
 
   // `shown`: this tab is the one on screen. `reveal`: a clip to pick, from the Library (a new object each time).
-  let { shown: onscreen = true, reveal = null }: { shown?: boolean; reveal?: { id: number } | null } = $props();
+  type Props = { shown?: boolean; reveal?: { id: number } | null; oncopied?: () => void };
+
+  let { shown: onscreen = true, reveal = null, oncopied = () => {} }: Props = $props();
 
   const listed = $derived(filterHistory(rows, { filter, search, games }));
   const groups = $derived(groupByDay(listed, new Date()));
@@ -70,6 +76,7 @@
 
   async function run(action: () => Promise<void>) {
     error = "";
+    shares.error = "";
     try {
       await action();
     } catch (e) {
@@ -193,8 +200,8 @@
         </div>
         <GamesFilter games={historyGameCounts(rows, filter, search)} bind:selected={games} />
       </div>
-      {#if error}
-        <p class="note error" role="alert">{error}</p>
+      {#if error || shares.error}
+        <p class="note error" role="alert">{error || failureText(shares.error)}</p>
       {/if}
       {#each groups as group (group.day)}
         <h2>{group.day}</h2>
@@ -241,39 +248,49 @@
     {@const encoded = encodedText(picked)}
     {@const sizes = sizesText(picked)}
     <aside aria-label={name(picked)}>
-      {@render shot(picked, true)}
-      <span class="head">
-        <span class="title big">{@render again(picked, 15)}<span class="name">{name(picked)}</span></span>
-        <span class="sub">{picked.game} · {whenText(picked.finished_at, new Date())}</span>
-      </span>
-      <span class="verdict">
-        <span class="grade {grade.tone}" title={grade.tip}>{grade.words}</span>
-        {#if gain}
-          <span class="mono" class:green={gain.tone === "green"}>{gain.text}</span>
+      <div class="details">
+        {@render shot(picked, true)}
+        <span class="head">
+          <span class="title big">{@render again(picked, 15)}<span class="name">{name(picked)}</span></span>
+          <span class="sub">{picked.game} · {whenText(picked.finished_at, new Date())}</span>
+        </span>
+        <span class="verdict">
+          <span class="grade {grade.tone}" title={grade.tip}>{grade.words}</span>
+          {#if gain}
+            <span class="mono" class:green={gain.tone === "green"}>{gain.text}</span>
+          {/if}
+        </span>
+        {#if picked.status === "failed" && picked.error}
+          <p class="note error">{picked.error}</p>
         {/if}
-      </span>
-      {#if picked.status === "failed" && picked.error}
-        <p class="note error">{picked.error}</p>
-      {/if}
-      <dl>
-        {#if scores && picked.status !== "failed"}
-          <dt>Quality</dt>
-          <dd class="mono">{scores}</dd>
-          <dt>Band</dt>
-          <dd class="mono">{bandText(picked.band)}</dd>
+        <dl>
+          {#if scores && picked.status !== "failed"}
+            <dt>Quality</dt>
+            <dd class="mono">{scores}</dd>
+            <dt>Band</dt>
+            <dd class="mono">{bandText(picked.band)}</dd>
+          {/if}
+          {#if encoded}
+            <dt>Encoded</dt>
+            <dd>{encoded}</dd>
+          {/if}
+          {#if sizes}
+            <dt>Size</dt>
+            <dd class="mono">{sizes}</dd>
+          {/if}
+          <dt>From</dt>
+          <dd class="from">{fileName(picked.key)}</dd>
+        </dl>
+        {#key picked.id}
+          <Shared id={picked.id} deleted={picked.deleted} {oncopied} />
+        {/key}
+      </div>
+      <div class="foot">
+        {#if canPlay(picked)}
+          {#key picked.id}
+            <ShareMenu id={picked.id} shown={onscreen} onopen={() => (confirmingId = null)} />
+          {/key}
         {/if}
-        {#if encoded}
-          <dt>Encoded</dt>
-          <dd>{encoded}</dd>
-        {/if}
-        {#if sizes}
-          <dt>Size</dt>
-          <dd class="mono">{sizes}</dd>
-        {/if}
-        <dt>From</dt>
-        <dd class="from">{fileName(picked.key)}</dd>
-      </dl>
-      <span class="foot">
         {#if picked.size !== null && !picked.deleted}
           {@render folder(picked, "large")}
         {/if}
@@ -359,7 +376,7 @@
             </div>
           {/if}
         {/if}
-      </span>
+      </div>
     </aside>
   {/if}
   {#if viewed}
@@ -502,6 +519,7 @@
   }
 
   .shot.large {
+    flex: none;
     width: 100%;
     height: auto;
     aspect-ratio: 16 / 9;
@@ -742,11 +760,19 @@
     width: 380px;
     display: flex;
     flex-direction: column;
+    border-left: 1px solid var(--line);
+    background: var(--panel);
+  }
+
+  /* Scrolls by itself, so the foot stays in view. */
+  .details {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
     gap: 16px;
     padding: 16px;
     overflow: auto;
-    border-left: 1px solid var(--line);
-    background: var(--panel);
   }
 
   .verdict {
@@ -787,8 +813,8 @@
     position: relative;
     display: flex;
     gap: 6px;
-    margin-top: auto;
-    padding-top: 12px;
+    margin: 0 16px;
+    padding: 12px 0 16px;
     border-top: 1px solid var(--line);
   }
 

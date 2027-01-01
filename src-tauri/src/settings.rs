@@ -1,6 +1,7 @@
 use rusqlite::{Connection, OptionalExtension};
 
 pub const LIBRARY: &str = "library";
+pub const ZIPLINE_SERVER: &str = "zipline_server";
 
 pub fn get(conn: &Connection, key: &str) -> rusqlite::Result<Option<String>> {
     conn.query_row("SELECT value FROM setting WHERE key = ?1", [key], |row| {

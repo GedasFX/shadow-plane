@@ -95,6 +95,32 @@ export type Compare = { key: string; fps: number; pieces: Aligned[] };
 
 export type Scan = { sources: number; unreadable: number };
 
+// The Zipline server (null before the first sign-in) and whether its upload token is stored.
+export type Zipline = { server: string | null; signed_in: boolean };
+
+// An upload of a clip's file, named by its job. `sent` and `total` are bytes, 0 until its turn; at
+// `sent == total` the link is being made. `error` is a house code or Zipline's own message.
+export type Upload = {
+  id: number;
+  state: "waiting" | "uploading" | "failed";
+  error: string | null;
+  sent: number;
+  total: number;
+  left_s: number | null;
+};
+
+export type UploadProgress = { id: number; sent: number; total: number; left_s: number | null };
+
+// `uploads-changed` has no payload (call `uploads()`, and `clipLinks()` again: a finished upload leaves
+// the list with its link stored); `upload-progress` comes at most 4 a second.
+export const UPLOADS_CHANGED = "uploads-changed";
+export const UPLOAD_PROGRESS = "upload-progress";
+// An upload finished or failed; a cancelled one says nothing. `name` is the clip's title or file name.
+export const UPLOAD_ENDED = "upload-ended";
+export type Ended = { name: string; failed: boolean };
+
+export type Link = { url: string; created_at: string };
+
 // Errors reject with a string: a house code (<entity>.<property>.<rule>) or a message.
 export const update = () => invoke<void>("update");
 export const library = () => invoke<string | null>("library");
@@ -133,6 +159,25 @@ export const videoClips = (key: string) => invoke<HistoryRow[]>("video_clips", {
 export const compare = (id: number) => invoke<Compare>("compare", { id });
 // Explorer, with the job's file selected.
 export const showInFolder = (id: number) => invoke<void>("show_in_folder", { id });
+
+export const zipline = () => invoke<Zipline>("zipline");
+// Opens the server's own login in a window; true once signed in, false when the user closes it. Rejects
+// with zipline.server.invalid, or zipline.sign_in.open while that window is open.
+export const ziplineSignIn = (server: string) => invoke<boolean>("zipline_sign_in", { server });
+// Forgets the token; the address stays.
+export const ziplineSignOut = () => invoke<void>("zipline_sign_out");
+
+// Uploads a done clip to Zipline, after those already waiting; rejects with upload.clip.active while it
+// waits or uploads.
+export const share = (id: number) => invoke<void>("share", { id });
+// Waiting, uploading and failed ones, in turn order; closing the app drops them.
+export const uploads = () => invoke<Upload[]>("uploads");
+// Newest first.
+export const clipLinks = (id: number) => invoke<Link[]>("clip_links", { id });
+// Ends a running upload, takes a waiting or failed one away.
+export const cancelUpload = (id: number) => invoke<void>("cancel_upload", { id });
+// A failed upload goes to the end of the line.
+export const retryUpload = (id: number) => invoke<void>("retry_upload", { id });
 
 // The `media` protocol. The thumbnail is a 320 px JPEG made on first request, one ffmpeg at a time:
 // load grids lazily.

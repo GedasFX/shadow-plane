@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/sve
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { HistoryRow } from "./api";
 import History from "./History.svelte";
+import { store as shares } from "./shares.svelte";
 import { mockVideoFrames } from "./test-paint";
 import { store } from "./videos.svelte";
 
@@ -16,6 +17,7 @@ afterEach(async () => {
   await new Promise((done) => setTimeout(done));
   clearMocks();
   store.videos = [];
+  Object.assign(shares, { uploads: [], error: "" });
 });
 
 const today = (hour: number, minute = 0) => {
@@ -84,6 +86,8 @@ function app(list: () => HistoryRow[] = () => rows) {
   const calls: [string, unknown][] = [];
   mockIPC(
     (cmd, args) => {
+      // Each picked clip asks for its links, which only `Shared`'s own tests are about.
+      if (cmd === "clip_links") return [];
       calls.push([cmd, args]);
       if (cmd === "history") return list();
     },
@@ -445,4 +449,57 @@ test("a deleted clip, a lost file or a gone original has no compare button", asy
     expect(within(panel).queryByRole("button", { name: "Compare with the original" }), title).toBeNull();
     await pick(title);
   }
+});
+
+test("share is first at the panel's foot, only for a clip with a file, and shows the uploads", async () => {
+  app(() => [...rows, gone]);
+  render(History);
+
+  for (const title of ["Binned it", "Lost one", "Its Charizard"]) {
+    await pick(title);
+    expect(screen.queryByRole("button", { name: "Share" }), title).toBeNull();
+  }
+
+  await pick("Photo finish");
+  const panel = screen.getByRole("complementary", { name: "Photo finish" });
+  const share = within(panel).getByRole("button", { name: "Share" });
+  expect(share.parentElement?.parentElement?.querySelector("button")).toBe(share);
+
+  shares.uploads = [{ id: 1, state: "waiting", error: null, sent: 0, total: 0, left_s: null }];
+  expect(await within(panel).findByRole("region", { name: "Shared" })).toBeTruthy();
+});
+
+test("opening Share closes the delete question, and picking another clip closes Share", async () => {
+  app();
+  render(History);
+  await pick("Photo finish");
+
+  await fireEvent.click(screen.getByRole("button", { name: "Delete this clip" }));
+  await fireEvent.click(screen.getByRole("button", { name: "Share" }));
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+
+  await pick("I Dodged the roll");
+  expect(screen.queryByRole("group", { name: "Share to" })).toBeNull();
+});
+
+test("a clip revealed from the Library closes Share", async () => {
+  app();
+  const { rerender } = render(History, { shown: true, reveal: null });
+  await pick("Photo finish");
+  await fireEvent.click(screen.getByRole("button", { name: "Share" }));
+
+  await rerender({ shown: true, reveal: { id: 3 } });
+
+  expect(screen.getByRole("complementary", { name: "I Dodged the roll" })).toBeTruthy();
+  expect(screen.queryByRole("group", { name: "Share to" })).toBeNull();
+});
+
+test("a refused share action shows on History's error line, in the upload line's words", async () => {
+  app();
+  render(History);
+  await screen.findByRole("button", { name: "Details: Photo finish" });
+
+  shares.error = "zipline.server.unreachable";
+
+  expect((await screen.findByRole("alert")).textContent).toBe("The server can't be reached");
 });

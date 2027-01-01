@@ -60,6 +60,11 @@ where
     served.unwrap_or_else(failed)
 }
 
+// The answer to any webview but the app's own page: the sign-in window shows a remote one.
+pub fn refusal(webview: &str) -> Option<Response<Vec<u8>>> {
+    (webview != "main").then(|| status(StatusCode::FORBIDDEN, Vec::new()))
+}
+
 fn failed(e: io::Error) -> Response<Vec<u8>> {
     let code = match e.kind() {
         io::ErrorKind::NotFound => StatusCode::NOT_FOUND,
@@ -249,6 +254,13 @@ mod tests {
 
     fn no_output(_: i64) -> Option<String> {
         None
+    }
+
+    #[test]
+    fn only_the_apps_own_window_is_answered() {
+        assert!(refusal("main").is_none());
+        let answer = refusal("signin").map(|response| response.status());
+        assert_eq!(answer, Some(StatusCode::FORBIDDEN));
     }
 
     #[test]
