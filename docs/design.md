@@ -196,6 +196,8 @@ clip is too big for is dim and says so, with its limit.
 - One upload at a time, beside the encodes; the next clip's reads "Waiting". Closing the app drops them; a new try starts
   from zero.
 - Failed: the reason in red, Try again and Remove. A refused token: "You were signed out", Sign in again.
+- A link is stored once it opens; after 10 minutes without, the upload fails. An upload whose clip is encoded again
+  or deleted under it fails too, and holds up neither.
 - A link stays when its clip is encoded again or deleted: the host keeps the old file. An expired Litterbox link goes.
 
 ## Which stage builds what

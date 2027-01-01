@@ -23,15 +23,15 @@ pub trait Tokens {
 }
 
 // Windows Credential Manager, under the app's identifier: a build with another one has its own token.
-pub struct Credential<'a>(pub &'a str);
+pub struct Credential(pub String);
 
-impl Credential<'_> {
+impl Credential {
     fn entry(&self) -> Result<keyring::Entry, String> {
-        keyring::Entry::new(self.0, "zipline").map_err(|e| e.to_string())
+        keyring::Entry::new(&self.0, "zipline").map_err(|e| e.to_string())
     }
 }
 
-impl Tokens for Credential<'_> {
+impl Tokens for Credential {
     fn get(&self) -> Result<Option<String>, String> {
         match self.entry()?.get_password() {
             Ok(token) => Ok(Some(token)),
@@ -151,7 +151,7 @@ pub fn sign_in(app: &AppHandle, db: &Mutex<Connection>, typed: &str) -> Result<b
     let Some(token) = wait_for_token(&window, &client, &server, &site) else {
         return Ok(false);
     };
-    let credential = Credential(&app.config().identifier);
+    let credential = Credential(app.config().identifier.clone());
     let kept = keep(&db.lock().unwrap(), &credential, &server, &token);
 
     // Left there, a sign-in after Sign out would silently take the same account.
