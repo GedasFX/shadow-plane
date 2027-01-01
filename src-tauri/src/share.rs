@@ -3,6 +3,7 @@
 
 use crate::clip_name;
 use crate::jobs;
+use crate::library::NO_GAME;
 use crate::review::file_of;
 use crate::settings;
 use crate::source::{Sent, Source};
@@ -11,7 +12,6 @@ use crate::trim::{self, Cut, Trimmed};
 use crate::youtube::Google;
 use crate::youtube_upload::{self, Privacy, Video};
 use crate::zipline_upload;
-use chrono::NaiveDate;
 use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
 use std::fs;
@@ -162,10 +162,11 @@ fn library(conn: &Connection) -> Result<PathBuf, String> {
     Ok(root.ok_or("No library folder chosen yet")?.into())
 }
 
-// The day a clip's original was recorded; None once it has left the index.
-fn recorded_on(conn: &Connection, id: i64) -> rusqlite::Result<Option<NaiveDate>> {
+// What YouTube's description says: the clip's game, and the day its original was recorded while that
+// is in the index.
+fn description(conn: &Connection, id: i64) -> rusqlite::Result<String> {
     let Some(job) = jobs::get(conn, id)? else {
-        return Ok(None);
+        return Ok(String::new());
     };
     let modified_ms = conn
         .query_row(
@@ -175,7 +176,15 @@ fn recorded_on(conn: &Connection, id: i64) -> rusqlite::Result<Option<NaiveDate>
         )
         .optional()?;
 
-    Ok(modified_ms.map(|ms| clip_name::recorded(file_of(&job.key), ms).0.date()))
+    // YouTube refuses a description with < or >.
+    let game = (job.game != NO_GAME).then(|| job.game.replace(['<', '>'], ""));
+    let recorded = modified_ms.map(|ms| {
+        let (at, _) = clip_name::recorded(file_of(&job.key), ms);
+        format!("Originally recorded at {}", at.date())
+    });
+    let lines: Vec<String> = game.into_iter().chain(recorded).collect();
+
+    Ok(lines.join("\n"))
 }
 
 // A clip's finished file; refused once the clip is deleted.
@@ -442,13 +451,13 @@ impl Shares {
                 let trimmed = self.trimmed(id, &clip).await?;
                 let path = trimmed.as_ref().map_or(clip, |t| t.0.clone());
 
-                let recorded_on = recorded_on(&self.shared.db.lock().unwrap(), id);
+                let description = description(&self.shared.db.lock().unwrap(), id);
 
                 let request = youtube_upload::Upload {
                     google: youtube.google.clone(),
                     refresh_token,
                     video: video.clone(),
-                    recorded_on: recorded_on.map_err(|e| e.to_string())?,
+                    description: description.map_err(|e| e.to_string())?,
                     source: self.source(id, path).await?,
                     sent: self.sent(id),
                     limits: youtube.limits,
@@ -1015,16 +1024,20 @@ mod tests {
     }
 
     #[test]
-    fn youtube_is_told_the_day_the_original_was_recorded() {
-        let described = |indexed: bool| {
+    fn youtube_is_told_the_game_and_the_day_of_the_recording() {
+        let described = |key: &str, game: Option<&str>, indexed: bool| {
             let (google, requests) = youtube::server(|_| youtube::done());
             let setup = setup_both("http://127.0.0.1:1", None, &google, Some("refresh"));
-            let sql = "INSERT INTO decision (source, action, decided_at) VALUES ('PEAK/PEAK 2026.12.30 - 23.59.55.02.DVR.mp4', 'queue', '2027-01-01');
-                 UPDATE clip SET decision_source = 'PEAK/PEAK 2026.12.30 - 23.59.55.02.DVR.mp4' WHERE id = 1;";
-            setup.db.lock().unwrap().execute_batch(sql).unwrap();
-            if indexed {
-                let sql = "INSERT INTO source (path, size, modified_ms, duration_s, width, height, fps, video_bps) VALUES ('PEAK/PEAK 2026.12.30 - 23.59.55.02.DVR.mp4', 1, 1, 6, 320, 180, 30, 1)";
-                setup.db.lock().unwrap().execute(sql, []).unwrap();
+            {
+                let conn = setup.db.lock().unwrap();
+                let decision = "INSERT INTO decision (source, action, decided_at) VALUES (?1, 'queue', '2027-01-01')";
+                conn.execute(decision, [key]).unwrap();
+                let clip = "UPDATE clip SET decision_source = ?1, game = ?2 WHERE id = 1";
+                conn.execute(clip, (key, game)).unwrap();
+                let source = "INSERT INTO source (path, size, modified_ms, duration_s, width, height, fps, video_bps) VALUES (?1, 1, 1, 6, 320, 180, 30, 1)";
+                if indexed {
+                    conn.execute(source, [key]).unwrap();
+                }
             }
             setup
                 .shares
@@ -1039,11 +1052,20 @@ mod tests {
                 .unwrap();
             let about: serde_json::Value = serde_json::from_slice(&start.body).unwrap();
 
-            about["snippet"]["description"].clone()
+            about["snippet"]["description"]
+                .as_str()
+                .unwrap()
+                .to_string()
         };
+        let peak = "PEAK/PEAK 2026.12.30 - 23.59.55.02.DVR.mp4";
+        let loose = "PEAK 2026.12.30 - 23.59.55.02.DVR.mp4";
+        let day = "Originally recorded at 2026-12-30";
 
-        assert_eq!(described(true), "Originally recorded at 2026-12-30");
-        assert_eq!(described(false), "");
+        assert_eq!(described(peak, None, true), format!("PEAK\n{day}"));
+        let renamed = described(peak, Some("<Make> Way"), true);
+        assert_eq!(renamed, format!("Make Way\n{day}"));
+        assert_eq!(described(loose, None, true), day);
+        assert_eq!(described(peak, None, false), "PEAK");
     }
 
     #[test]
