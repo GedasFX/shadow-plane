@@ -106,7 +106,7 @@
           <span class="host"
             >{HOSTS[link.host]} <span class="when">· {whenText(link.created_at, new Date())}</span></span
           >
-          <span class="mono url">{link.url}</span>
+          <a class="mono url" href={link.url} target="_blank" rel="noreferrer">{link.url}</a>
         </span>
         {#if copied}
           {@render act("Copied", "M5 12.5l4.5 4.5L19 7", () => copy(link.url), true)}
@@ -171,6 +171,17 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    text-decoration: none;
+  }
+
+  .url:hover {
+    color: var(--text);
+    text-decoration: underline;
+  }
+
+  .url:focus-visible {
+    outline: 2px solid var(--green);
+    outline-offset: -2px;
   }
 
   .error {

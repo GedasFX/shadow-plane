@@ -211,6 +211,8 @@ or "Your own server" before the first sign-in) and YouTube ("Signed in" or "Sign
 - A link is copied on a click only: an upload can take hours, and the clipboard must not change under the user. The
   copy icon turns into a green check, which stays on the last link copied; a copy that fails says so on History's
   error line, as a failed sign-in to YouTube does.
+- A click on a link opens it in the user's default browser: the opener plugin does it for any `target="_blank"` link, if the
+  page may call its `open_url`.
 - A shared clip can be shared again: a second link.
 - An upload that ends, finished or failed, shows the page's toast on any tab: "“Photo finish” uploaded to Zipline", or
   "Couldn't upload …" with no reason, since the clip has it. A cancelled one says nothing. Without the focus the taskbar

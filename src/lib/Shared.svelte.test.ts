@@ -108,6 +108,17 @@ test("the links load again as the uploads change, and copying one marks it", asy
   expect(write).toHaveBeenCalledWith(url);
 });
 
+// The opener plugin takes a click on a `_blank` link to the browser.
+test("a link opens outside the app", async () => {
+  app(() => [link()]);
+  show();
+
+  const shown = (await screen.findByRole("link", { name: url })) as HTMLAnchorElement;
+
+  expect(shown.href).toBe(url);
+  expect(shown.target).toBe("_blank");
+});
+
 test("only the latest load of the links counts", async () => {
   const answers: ((links: Link[]) => void)[] = [];
   mockIPC((cmd) => (cmd === "clip_links" ? new Promise((done) => answers.push(done)) : undefined));
