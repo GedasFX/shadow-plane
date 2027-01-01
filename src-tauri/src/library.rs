@@ -188,10 +188,13 @@ fn store(db: &Mutex<Connection>, file: &File, video: Option<&Probe>) -> rusqlite
     Ok(())
 }
 
-// The game folder a video sits in; "Misc" for one outside any folder, as the legacy app had it.
+// The game of a video outside any folder, as the legacy app had it.
+pub const NO_GAME: &str = "Misc";
+
+// The game folder a video sits in.
 pub fn game(key: &str) -> String {
     key.split_once('/')
-        .map_or("Misc", |(game, _)| game)
+        .map_or(NO_GAME, |(game, _)| game)
         .to_owned()
 }
 

@@ -12,7 +12,11 @@ afterEach(() => {
   Object.assign(store, {
     uploads: [],
     zipline: { server: null, signed_in: false },
+    youtube: { available: true, signed_in: false },
     signingIn: false,
+    youtubeSigningIn: false,
+    browser: null,
+    retrying: null,
     copied: null,
     error: "",
   });
@@ -20,10 +24,15 @@ afterEach(() => {
 
 const url = "https://files.example.com/u/a.mp4";
 
-const link = (): Link => ({ url, created_at: new Date(new Date().setHours(20, 58, 0, 0)).toISOString() });
+const link = (): Link => ({
+  host: "zipline",
+  url,
+  created_at: new Date(new Date().setHours(20, 58, 0, 0)).toISOString(),
+});
 
 const upload = (extra: Partial<Upload> = {}): Upload => ({
   id: 3,
+  host: "zipline",
   state: "uploading",
   error: null,
   sent: 42,
@@ -39,7 +48,8 @@ function app(links: () => Link[] = () => []) {
   mockIPC((cmd, args) => {
     calls.push([cmd, args]);
     if (cmd === "clip_links") return links();
-    if (cmd === "zipline_sign_in") return true;
+    if (cmd === "zipline_sign_in" || cmd === "youtube_sign_in") return true;
+    if (cmd === "youtube") return { available: true, signed_in: true };
     if (cmd === "zipline") return { server: "https://files.example.com", signed_in: true };
   });
 
@@ -96,6 +106,17 @@ test("the links load again as the uploads change, and copying one marks it", asy
   await fireEvent.click(button("Copy the link"));
   await vi.waitFor(() => expect(button("Copied")).toBeTruthy());
   expect(write).toHaveBeenCalledWith(url);
+});
+
+// The opener plugin takes a click on a `_blank` link to the browser.
+test("a link opens outside the app", async () => {
+  app(() => [link()]);
+  show();
+
+  const shown = (await screen.findByRole("link", { name: url })) as HTMLAnchorElement;
+
+  expect(shown.href).toBe(url);
+  expect(shown.target).toBe("_blank");
 });
 
 test("only the latest load of the links counts", async () => {
@@ -165,4 +186,43 @@ test("a copy is told of, a failed one isn't", async () => {
   write.mockResolvedValue();
   await fireEvent.click(button("Copy the link"));
   await vi.waitFor(() => expect(oncopied).toHaveBeenCalledOnce());
+});
+
+test("each line names its host", async () => {
+  app(() => [{ ...link(), host: "youtube", url: "https://youtu.be/kT9" }, link()]);
+  store.uploads = [upload({ host: "youtube" })];
+  show();
+
+  expect(await screen.findByText("https://youtu.be/kT9")).toBeTruthy();
+  expect(screen.getAllByText("YouTube", { exact: false })).toHaveLength(2);
+  expect(screen.getAllByText("Zipline", { exact: false })).toHaveLength(1);
+});
+
+test.each([
+  ["youtube.sign_in.refused", "You were signed out"],
+  ["youtube.channel.missing", "No YouTube channel on this account"],
+])("%s offers YouTube's sign-in again, then retries", async (error, words) => {
+  const calls = app();
+  store.uploads = [{ ...failed(error), host: "youtube" }];
+  show();
+
+  expect(screen.getByText(words)).toBeTruthy();
+  gone("Try again");
+  await fireEvent.click(button("Sign in again"));
+
+  await vi.waitFor(() => expect(calls).toContainEqual(["retry_upload", { id: 3 }]));
+  expect(calls.map(([cmd]) => cmd)).not.toContain("zipline_sign_in");
+});
+
+test("YouTube's sign-in again waits while a sign-in is open, whatever Zipline's does", async () => {
+  app();
+  store.uploads = [{ ...failed("youtube.sign_in.refused"), host: "youtube" }];
+  store.signingIn = true;
+  show();
+  const again = button("Sign in again") as HTMLButtonElement;
+  expect(again.disabled).toBe(false);
+
+  store.youtubeSigningIn = true;
+
+  await vi.waitFor(() => expect(again.disabled).toBe(true));
 });

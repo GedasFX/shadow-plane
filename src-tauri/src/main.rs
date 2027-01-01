@@ -18,9 +18,14 @@ mod quality;
 mod review;
 mod settings;
 mod share;
+mod source;
+mod tokens;
+mod trim;
 mod verify;
 mod vmaf;
 mod worker;
+mod youtube;
+mod youtube_upload;
 mod zipline;
 mod zipline_upload;
 
@@ -32,8 +37,10 @@ use tauri::{Emitter, Manager, State, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_updater::UpdaterExt;
+use tokens::Tokens;
 use worker::{Event, Worker};
-use zipline::Tokens;
+use youtube::Google;
+use youtube_upload::Privacy;
 
 struct Db(Arc<Mutex<Connection>>);
 
@@ -262,7 +269,7 @@ fn show_in_folder(db: State<Db>, id: i64) -> Result<(), String> {
 
 #[tauri::command]
 fn zipline(app: tauri::AppHandle, db: State<Db>) -> Result<zipline::Status, String> {
-    let credential = zipline::Credential(app.config().identifier.clone());
+    let credential = zipline::credential(&app.config().identifier);
     zipline::status(&db.0.lock().unwrap(), &credential)
 }
 
@@ -279,13 +286,64 @@ async fn zipline_sign_in(app: tauri::AppHandle, server: String) -> Result<bool, 
 // Forgets the token; the server's address stays.
 #[tauri::command]
 fn zipline_sign_out(app: tauri::AppHandle) -> Result<(), String> {
-    zipline::Credential(app.config().identifier.clone()).delete()
+    zipline::credential(&app.config().identifier).delete()
+}
+
+#[tauri::command]
+fn youtube(app: tauri::AppHandle) -> Result<youtube::Status, String> {
+    let credential = youtube::credential(&app.config().identifier);
+    youtube::status(&Google::default(), &credential)
+}
+
+// Async: it lasts as long as the user takes in their browser.
+#[tauri::command]
+async fn youtube_sign_in(app: tauri::AppHandle) -> Result<bool, String> {
+    let cancelled = app.state::<youtube::SigningIn>().start()?;
+    let credential = youtube::credential(&app.config().identifier);
+    let open = |page: &str| {
+        app.opener()
+            .open_url(page, None::<&str>)
+            .map_err(|e| e.to_string())
+    };
+
+    youtube::sign_in(&Google::default(), &credential, open, cancelled).await
+}
+
+#[tauri::command]
+fn youtube_cancel_sign_in(signing_in: State<youtube::SigningIn>) {
+    signing_in.cancel();
+}
+
+// Forgets the token here only: revoking it at Google would end the project's other sign-ins too.
+#[tauri::command]
+fn youtube_sign_out(app: tauri::AppHandle) -> Result<(), String> {
+    youtube::credential(&app.config().identifier).delete()
 }
 
 // Uploads a done clip to Zipline, after those already waiting.
 #[tauri::command]
 fn share(shares: State<Shares>, id: i64) -> Result<(), String> {
     shares.share(id)
+}
+
+// Whether YouTube gets the clip's original, trimmed, and not the finished clip.
+#[tauri::command]
+async fn sends_original(app: tauri::AppHandle, id: i64) -> Result<bool, String> {
+    let work =
+        tauri::async_runtime::spawn_blocking(move || app.state::<Shares>().sends_original(id));
+
+    work.await.map_err(|e| e.to_string())?
+}
+
+// Uploads a done clip to YouTube, in the same queue.
+#[tauri::command]
+fn share_youtube(
+    shares: State<Shares>,
+    id: i64,
+    title: String,
+    privacy: Privacy,
+) -> Result<(), String> {
+    shares.share_youtube(id, &title, privacy)
 }
 
 #[tauri::command]
@@ -385,11 +443,19 @@ fn main() {
             app.manage(Db(db.clone()));
             app.manage(Scanning(Mutex::new(())));
             app.manage(zipline::SigningIn::default());
+            app.manage(youtube::SigningIn::default());
             app.manage(Thumbnails(app.path().app_cache_dir()?.join("thumbnails")));
 
             let handle = app.handle().clone();
-            let tokens = zipline::Credential(app.config().identifier.clone());
-            let shares = Shares::new(db.clone(), tokens, Default::default(), move |event| {
+            let tokens = zipline::credential(&app.config().identifier);
+            let account = share::Youtube {
+                google: Arc::new(Google::default()),
+                tokens: Box::new(youtube::credential(&app.config().identifier)),
+                limits: Default::default(),
+                trims: std::env::temp_dir().join("shadow-plane-upload"),
+            };
+            let limits = Default::default();
+            let shares = Shares::new(db.clone(), tokens, limits, account, move |event| {
                 let _ = match event {
                     share::Event::Changed => handle.emit("uploads-changed", ()),
                     share::Event::Progress(progress) => handle.emit("upload-progress", progress),
@@ -439,7 +505,13 @@ fn main() {
             zipline,
             zipline_sign_in,
             zipline_sign_out,
+            youtube,
+            youtube_sign_in,
+            youtube_cancel_sign_in,
+            youtube_sign_out,
             share,
+            share_youtube,
+            sends_original,
             uploads,
             clip_links,
             cancel_upload,

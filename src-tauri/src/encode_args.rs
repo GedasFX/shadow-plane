@@ -65,7 +65,7 @@ pub fn fps(source_fps: f64) -> f64 {
 }
 
 // Whether one piece keeps the whole video, which `args` then reads uncut.
-fn whole(piece: &Piece, duration_s: f64) -> bool {
+pub fn whole(piece: &Piece, duration_s: f64) -> bool {
     piece.start_s <= 0.01 && piece.end_s >= duration_s - MIN_PIECE_S
 }
 

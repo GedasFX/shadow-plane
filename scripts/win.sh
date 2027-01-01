@@ -7,6 +7,7 @@
 #   scripts/win.sh check   cargo fmt --check, then clippy with warnings as errors
 #   scripts/win.sh test    cargo test
 #   scripts/win.sh build   the frontend, then the release .exe; prints its path
+# YOUTUBE_CLIENT_SECRET, when set here, is built into the app; without it, YouTube is off.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -18,6 +19,9 @@ case "${1:-}" in
          cmd='& $cargo tauri build --no-bundle; if ($LASTEXITCODE) { exit $LASTEXITCODE }; "$env:CARGO_TARGET_DIR\release\shadow-plane.exe"' ;;
   *) echo "usage: scripts/win.sh fmt|check|test|build" >&2; exit 2 ;;
 esac
+
+# WSL hands a Windows process only the variables named here.
+export WSLENV="YOUTUBE_CLIENT_SECRET:${WSLENV:-}"
 
 # Build output on a local Windows disk: linking over the WSL share is slow.
 powershell.exe -NoProfile -Command "

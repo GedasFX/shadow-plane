@@ -26,13 +26,17 @@ regex = "1"
 percent-encoding = "2"
 # Compares a video's copy with the original before the original goes.
 sha1 = "0.10"
-# Signing in to Zipline; its `blocking` client only off the async threads.
-reqwest = { version = "0.13", features = ["blocking", "json", "multipart", "stream"] }
+# Signing in and uploading; its `blocking` client only off the async threads.
+reqwest = { version = "0.13", features = ["blocking", "form", "json", "multipart", "stream"] }
 # An upload is async, so a cancel can drop it: its file read, its timers and its body as a stream.
-tokio = { version = "1", features = ["fs", "io-util", "macros", "sync", "time"] }
+tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "rt", "sync", "time"] }
 futures-util = "0.3"
-# The upload token, in Windows Credential Manager.
+# The upload and refresh tokens, in Windows Credential Manager.
 keyring = "4"
+# PKCE for Google's sign-in: a random verifier, and its hash as URL-safe base64.
+getrandom = "0.4"
+sha2 = "0.10"
+base64 = "0.23"
 
 # The kill-on-close job every encode joins.
 [target.'cfg(windows)'.dependencies]

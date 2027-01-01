@@ -1,6 +1,7 @@
 // The user's Zipline server: its address, the account's upload token and the sign-in that fetches it.
 
 use crate::settings;
+use crate::tokens::{Credential, Tokens};
 use reqwest::blocking::Client;
 use reqwest::redirect::Policy;
 use rusqlite::Connection;
@@ -15,40 +16,11 @@ use tauri::{
 
 const WINDOW: &str = "signin";
 
-// Where the account's upload token is kept.
-pub trait Tokens {
-    fn get(&self) -> Result<Option<String>, String>;
-    fn set(&self, token: &str) -> Result<(), String>;
-    fn delete(&self) -> Result<(), String>;
-}
-
-// Windows Credential Manager, under the app's identifier: a build with another one has its own token.
-pub struct Credential(pub String);
-
-impl Credential {
-    fn entry(&self) -> Result<keyring::Entry, String> {
-        keyring::Entry::new(&self.0, "zipline").map_err(|e| e.to_string())
-    }
-}
-
-impl Tokens for Credential {
-    fn get(&self) -> Result<Option<String>, String> {
-        match self.entry()?.get_password() {
-            Ok(token) => Ok(Some(token)),
-            Err(keyring::Error::NoEntry) => Ok(None),
-            Err(e) => Err(e.to_string()),
-        }
-    }
-
-    fn set(&self, token: &str) -> Result<(), String> {
-        self.entry()?.set_password(token).map_err(|e| e.to_string())
-    }
-
-    fn delete(&self) -> Result<(), String> {
-        match self.entry()?.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(e) => Err(e.to_string()),
-        }
+// The Credential Manager entry of the upload token.
+pub fn credential(app: &str) -> Credential {
+    Credential {
+        app: app.to_string(),
+        name: "zipline",
     }
 }
 
@@ -151,7 +123,7 @@ pub fn sign_in(app: &AppHandle, db: &Mutex<Connection>, typed: &str) -> Result<b
     let Some(token) = wait_for_token(&window, &client, &server, &site) else {
         return Ok(false);
     };
-    let credential = Credential(app.config().identifier.clone());
+    let credential = credential(&app.config().identifier);
     let kept = keep(&db.lock().unwrap(), &credential, &server, &token);
 
     // Left there, a sign-in after Sign out would silently take the same account.

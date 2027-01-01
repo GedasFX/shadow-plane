@@ -85,10 +85,10 @@ test("an ended upload shows a toast, on any tab, in red when it failed", async (
   // The listeners are in place once the uploads load.
   await vi.waitFor(() => expect(calls).toContain("uploads"));
 
-  await emit("upload-ended", { name: "Photo finish", failed: false });
-  expect((await screen.findByText("“Photo finish” uploaded to Zipline")).className).toContain("saved");
+  await emit("upload-ended", { name: "Photo finish", host: "youtube", failed: false });
+  expect((await screen.findByText("“Photo finish” uploaded to YouTube")).className).toContain("saved");
 
-  await emit("upload-ended", { name: "Photo finish", failed: true });
+  await emit("upload-ended", { name: "Photo finish", host: "zipline", failed: true });
   expect((await screen.findByText("Couldn't upload “Photo finish” to Zipline")).className).toContain("error");
   vi.restoreAllMocks();
 });
@@ -165,7 +165,7 @@ test("an error toast shows a warning sign, and Discard's keeps its trash can", a
   render(Page);
   await vi.waitFor(() => expect(calls).toContain("uploads"));
 
-  await emit("upload-ended", { name: "Photo finish", failed: true });
+  await emit("upload-ended", { name: "Photo finish", host: "zipline", failed: true });
   expect(icon(await screen.findByRole("status"))).toMatch(/^M12 4/);
 
   await fireEvent.click(await screen.findByTitle("a.mp4"));

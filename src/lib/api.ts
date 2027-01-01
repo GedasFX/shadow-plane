@@ -98,10 +98,14 @@ export type Scan = { sources: number; unreadable: number };
 // The Zipline server (null before the first sign-in) and whether its upload token is stored.
 export type Zipline = { server: string | null; signed_in: boolean };
 
-// An upload of a clip's file, named by its job. `sent` and `total` are bytes, 0 until its turn; at
-// `sent == total` the link is being made. `error` is a house code or Zipline's own message.
+export type Host = "zipline" | "youtube";
+
+// A clip's upload, by its job; `sent` and `total` are bytes, 0 until the file to send is ready.
+// `sent` steps back when YouTube kept less; `sent == total`: making the link. `error`: a house code or
+// the host's message.
 export type Upload = {
   id: number;
+  host: Host;
   state: "waiting" | "uploading" | "failed";
   error: string | null;
   sent: number;
@@ -117,9 +121,14 @@ export const UPLOADS_CHANGED = "uploads-changed";
 export const UPLOAD_PROGRESS = "upload-progress";
 // An upload finished or failed; a cancelled one says nothing. `name` is the clip's title or file name.
 export const UPLOAD_ENDED = "upload-ended";
-export type Ended = { name: string; failed: boolean };
+export type Ended = { name: string; host: Host; failed: boolean };
 
-export type Link = { url: string; created_at: string };
+export type Link = { host: Host; url: string; created_at: string };
+
+// `available` is false in a build without Google's client secret; `signed_in`: a sign-in is stored here.
+export type Youtube = { available: boolean; signed_in: boolean };
+
+export type Privacy = "public" | "unlisted" | "private";
 
 // Errors reject with a string: a house code (<entity>.<property>.<rule>) or a message.
 export const update = () => invoke<void>("update");
@@ -167,9 +176,23 @@ export const ziplineSignIn = (server: string) => invoke<boolean>("zipline_sign_i
 // Forgets the token; the address stays.
 export const ziplineSignOut = () => invoke<void>("zipline_sign_out");
 
+export const youtube = () => invoke<Youtube>("youtube");
+// Google's sign-in in the user's browser; true once signed in, false when cancelled here or there.
+// Rejects with youtube.secret.missing, or youtube.sign_in.open while one waits.
+export const youtubeSignIn = () => invoke<boolean>("youtube_sign_in");
+export const youtubeCancelSignIn = () => invoke<void>("youtube_cancel_sign_in");
+// Forgets the sign-in on this PC.
+export const youtubeSignOut = () => invoke<void>("youtube_sign_out");
+
 // Uploads a done clip to Zipline, after those already waiting; rejects with upload.clip.active while it
-// waits or uploads.
+// waits or uploads, to either host.
 export const share = (id: number) => invoke<void>("share", { id });
+// Whether a YouTube upload of the clip sends its original, trimmed, and not the finished clip.
+export const sendsOriginal = (id: number) => invoke<boolean>("sends_original", { id });
+// The same to YouTube; also rejects with youtube.title.length (1 to 100) or youtube.title.characters
+// (`<`, `>`).
+export const shareYoutube = (id: number, title: string, privacy: Privacy) =>
+  invoke<void>("share_youtube", { id, title, privacy });
 // Waiting, uploading and failed ones, in turn order; closing the app drops them.
 export const uploads = () => invoke<Upload[]>("uploads");
 // Newest first.
