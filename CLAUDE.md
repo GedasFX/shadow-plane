@@ -44,6 +44,7 @@ Keep this file current. No changelog — git log is the history.
 | `src-tauri/src/zipline_upload.rs` | one file's upload to Zipline until its link opens: one request up to 95 MB, 25 MB parts above; async, so dropping it cancels; the file is opened per block, never held |
 | `src-tauri/src/share.rs` | the uploads: an in-memory list, one at a time on a thread of its own, the `uploads-changed`, `upload-progress` and `upload-ended` events; the `share_link` table |
 | `src-tauri/tauri.conf.json` | the window; the per-user NSIS installer; the updater (public key, GitHub's `latest.json`) |
+| `scripts/trial.sh` | from WSL, a test app beside the installed one for a real run: build, server, start, library, stop, clean |
 | `.github/workflows/release.yml` | a `v*` tag publishes the release; a manual run builds without publishing |
 | `scripts/win.sh` | from WSL, the Rust side with the Windows toolchain: `fmt`, `check`, `test`, `build` |
 | `docs/design.md` | the look (colours, type, buttons) and each screen's layout and behaviour; read before UI work |
@@ -54,6 +55,9 @@ Keep this file current. No changelog — git log is the history.
 (`cargo fmt --check`, `clippy -D warnings`) and `scripts/win.sh test` must pass before a commit. Biome
 formats everything but `.svelte`; Prettier formats `.svelte`, in the same style. `scripts/win.sh build`
 makes the release .exe.
+
+A real run on boom goes through `scripts/trial.sh` (its header lists the steps): a test app with its own identifier,
+data and library, against a disposable Zipline. Drive Windows through it, not with loose commands.
 
 To release: set `version` in `src-tauri/Cargo.toml`, commit, then tag `v<version>` and push the tag.
 The workflow refuses a tag that differs from that version. Installed copies check for the latest
