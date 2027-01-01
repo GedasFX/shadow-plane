@@ -181,9 +181,7 @@ reading Deleted, with nothing to play.
 ## Share
 
 From History's side panel, for a done clip with its file, its old one while it is encoded again (canvas row Q). Share is the first button at the panel's
-foot. It opens a list of hosts, one height a row: Zipline (the server's name, or "Your own server" before the first sign-in), Catbox
-("No expiry date") and Litterbox ("Deleted after", with 1, 12, 24 or 72 hours beside it, 24 unless picked). A host the
-clip is too big for is dim and says so, with its limit.
+foot. It opens a list of hosts, one height a row: Zipline (the server's name, or "Your own server" before the first sign-in).
 
 - Zipline without a sign-in asks for the server's address; Sign in opens the server's own login in a window of the app,
   which closes by itself once the account's upload token is fetched. The upload then starts. The token is
@@ -206,7 +204,7 @@ clip is too big for is dim and says so, with its limit.
 - A link is stored once it opens; after 10 minutes without, the upload fails. An upload whose clip is encoded again
   or deleted under it fails too, and holds up neither.
 - A link stays when its clip is encoded again or deleted: the host keeps the old file (a deleted clip's failed upload
-  can only be removed). An expired Litterbox link goes.
+  can only be removed).
 
 ## Which stage builds what
 
