@@ -6,9 +6,18 @@
   import History from "$lib/History.svelte";
   import Library from "$lib/Library.svelte";
   import { follow } from "$lib/jobs.svelte";
+  import { follow as followShares } from "$lib/shares.svelte";
   import { reviewNav } from "$lib/library";
+  import { endedNotice } from "$lib/share";
   import Review from "$lib/Review.svelte";
   import { store } from "$lib/videos.svelte";
+
+  // A check, Discard's trash can, and a warning sign.
+  const ICONS = {
+    saved: "M5 12.5l4.5 4.5L19 7",
+    discarded: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13",
+    error: "M12 4l9 16H3zM12 10v4M12 17v.01",
+  };
 
   let screen = $state<Screen>("library");
   let open = $state<string | null>(null);
@@ -40,11 +49,15 @@
   onMount(() => {
     getVersion().then((v) => (version = v));
     update().catch(console.error);
-    const following = follow();
-    following.catch(console.error);
+    const shares = followShares((ended) => {
+      const { kind, text } = endedNotice(ended);
+      notify(kind, text);
+    });
+    const following = [follow(), shares];
+    for (const one of following) one.catch(console.error);
 
     return () => {
-      following.then((stop) => stop()).catch(() => {});
+      for (const one of following) one.then((stop) => stop()).catch(() => {});
     };
   });
 </script>
@@ -59,7 +72,7 @@
     <Review {open} onopen={openVideo} onnotice={notify} />
   {/if}
   <div class="screen" hidden={screen !== "history"}>
-    <History shown={screen === "history"} {reveal} />
+    <History shown={screen === "history"} {reveal} oncopied={() => notify("saved", "Link copied")} />
   </div>
   {#if notice}
     <div class="toast {notice.kind}" role="status">
@@ -72,8 +85,7 @@
         stroke="currentColor"
         stroke-width="2.4"
         stroke-linecap="round"
-        stroke-linejoin="round"
-        ><path d={notice.kind === "saved" ? "M5 12.5l4.5 4.5L19 7" : "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"} /></svg
+        stroke-linejoin="round"><path d={ICONS[notice.kind]} /></svg
       >
       {notice.text}
     </div>

@@ -45,10 +45,19 @@ pub struct Progress {
     pub left_s: Option<f64>,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Ended {
+    // The clip's title, or its file's name without one.
+    pub name: String,
+    pub failed: bool,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
     Changed,
     Progress(Progress),
+    // An upload finished or failed, not one cancelled: the list alone doesn't tell them apart.
+    Ended(Ended),
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -81,6 +90,19 @@ fn keep(conn: &Connection, id: i64, url: &str) -> rusqlite::Result<()> {
     )?;
 
     Ok(())
+}
+
+fn clip_name(conn: &Connection, id: i64) -> String {
+    let job = jobs::get(conn, id).ok().flatten();
+    let name = job.map(|j| {
+        if j.title.is_empty() {
+            j.file_name
+        } else {
+            j.title
+        }
+    });
+
+    name.unwrap_or_default()
 }
 
 fn clip_file(conn: &Connection, id: i64) -> Result<PathBuf, String> {
@@ -243,7 +265,7 @@ impl Shares {
 
     // A cancel that came in as the link did wins: nothing is stored.
     fn finish(&self, id: i64, result: Result<String, String>) {
-        {
+        let failed = {
             let mut list = self.list();
             if uploading(&mut list, id).is_none() {
                 return;
@@ -252,15 +274,21 @@ impl Shares {
                 keep(&self.shared.db.lock().unwrap(), id, &url).map_err(|e| e.to_string())
             });
             match kept {
-                Ok(()) => list.retain(|e| e.upload.id != id),
+                Ok(()) => {
+                    list.retain(|e| e.upload.id != id);
+                    false
+                }
                 Err(error) => {
                     let upload = uploading(&mut list, id).expect("found above");
                     upload.state = State::Failed;
                     upload.error = Some(error);
                     upload.left_s = None;
+                    true
                 }
             }
-        }
+        };
+        let name = clip_name(&self.shared.db.lock().unwrap(), id);
+        (self.shared.emit)(Event::Ended(Ended { name, failed }));
         self.changed();
     }
 
@@ -371,7 +399,7 @@ mod tests {
         let conn = db::memory();
         conn.execute_batch(
             "INSERT INTO decision (source, action, decided_at) VALUES ('a.mp4', 'queue', '2027-01-01');
-             INSERT INTO clip (id, decision_source, position, blend) VALUES (1, 'a.mp4', 0, 'hard'), (2, 'a.mp4', 1, 'hard');
+             INSERT INTO clip (id, decision_source, position, title, blend) VALUES (1, 'a.mp4', 0, 'Photo finish', 'hard'), (2, 'a.mp4', 1, NULL, 'hard');
              INSERT INTO job (id, clip_id, position, status, output) VALUES (1, 1, 0, 'done', '1.mp4'), (2, 2, 1, 'done', '2.mp4');",
         )
         .unwrap();
@@ -414,6 +442,16 @@ mod tests {
         (id, State::Failed, Some(code.to_string()))
     }
 
+    // The uploads the events told of: each clip's name, and whether it failed.
+    fn ended(events: impl IntoIterator<Item = Event>) -> Vec<(String, bool)> {
+        let ended = events.into_iter().filter_map(|event| match event {
+            Event::Ended(Ended { name, failed }) => Some((name, failed)),
+            _ => None,
+        });
+
+        ended.collect()
+    }
+
     #[test]
     fn clips_upload_in_turn_and_their_links_are_stored() {
         let (server, _requests) = serve(accept);
@@ -436,6 +474,7 @@ mod tests {
         };
         let events: Vec<Event> = setup.events.try_iter().collect();
         assert!(events.contains(&Event::Progress(done)), "{events:?}");
+        assert_eq!(ended(events), [("Photo finish".to_string(), false)]);
 
         // Shared already, it may be shared again.
         setup.shares.share(1).unwrap();
@@ -459,7 +498,7 @@ mod tests {
             .try_iter()
             .filter_map(|event| match event {
                 Event::Progress(progress) => Some(progress),
-                Event::Changed => None,
+                _ => None,
             })
             .collect();
         assert!(told.len() < 8, "{told:?}");
@@ -478,6 +517,7 @@ mod tests {
             .finish(1, Ok("http://a.example.org/u/a.mp4".into()));
 
         assert!(setup.urls(1).is_empty());
+        assert!(ended(setup.events.try_iter()).is_empty());
     }
 
     #[test]
@@ -492,6 +532,13 @@ mod tests {
 
         assert_eq!(setup.states(), [failed(1, "upload.file.gone")]);
         assert_eq!(setup.urls(2).len(), 1);
+        // Clip 2 has no title, so its file names it.
+        let untitled = jobs::get(&setup.db.lock().unwrap(), 2).unwrap().unwrap();
+        let told = [
+            ("Photo finish".to_string(), true),
+            (untitled.file_name, false),
+        ];
+        assert_eq!(ended(setup.events.try_iter()), told);
         assert_eq!(requests.try_iter().count(), 2);
 
         // Tried again, it goes behind the clip that was waiting.
@@ -503,6 +550,13 @@ mod tests {
         setup.shares.cancel(2);
         setup.shares.share(1).unwrap();
         setup.shares.run_next();
+        assert_eq!(ended(setup.events.try_iter()).len(), 1);
+
+        // A try that fails at once is told too.
+        setup.shares.retry(1);
+        setup.shares.run_next();
+        let again = [("Photo finish".to_string(), true)];
+        assert_eq!(ended(setup.events.try_iter()), again);
 
         // Try again, then away with it.
         std::fs::write(setup.dir.path().join("1.mp4"), bytes(100)).unwrap();
@@ -565,6 +619,7 @@ mod tests {
         setup.shares.cancel(1);
 
         running.join().unwrap();
+        assert!(ended(setup.events.try_iter()).is_empty());
         // The connection is closed: reading it runs out.
         stream
             .set_read_timeout(Some(Duration::from_secs(5)))

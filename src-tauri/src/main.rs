@@ -393,6 +393,7 @@ fn main() {
                 let _ = match event {
                     share::Event::Changed => handle.emit("uploads-changed", ()),
                     share::Event::Progress(progress) => handle.emit("upload-progress", progress),
+                    share::Event::Ended(ended) => handle.emit("upload-ended", ended),
                 };
             });
             shares.spawn();

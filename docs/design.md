@@ -146,8 +146,8 @@ reading Deleted, with nothing to play.
   filter hiding it, closes it.
   The panel: a larger thumbnail that plays (in the viewer), title, game and time, the grade and the saving, then
   Quality (VMAF and 1% low), Band (its range and floor), Encoded (encoder and setting), Size, From
-  (the original's file name); at its foot show in folder, compare, encode again (as on a Done row:
-  only with a next setting, the same tooltips) and delete. Details added later go in the panel.
+  (the original's file name); at its foot, always in view while the rest scrolls, show in folder, compare, encode again
+  (as on a Done row: only with a next setting, the same tooltips) and delete. Details added later go in the panel.
 - A row is one clip: a video with three clips has three rows. Saved takes every clip not failed.
 - A failed clip has no thumbnail or play; its panel shows the error, in red, in place of Quality and Band.
 - A clip being encoded again keeps its row as it was (file, scores, grade), the re-encode arrow before its
@@ -180,25 +180,33 @@ reading Deleted, with nothing to play.
 
 ## Share
 
-From History's side panel, for a done clip with its file (canvas row Q). Share is the first button at the panel's
-foot. It opens a list of hosts: Zipline (the server's name, or "Your own server" before the first sign-in), Catbox
+From History's side panel, for a done clip with its file, its old one while it is encoded again (canvas row Q). Share is the first button at the panel's
+foot. It opens a list of hosts, one height a row: Zipline (the server's name, or "Your own server" before the first sign-in), Catbox
 ("No expiry date") and Litterbox ("Deleted after", with 1, 12, 24 or 72 hours beside it, 24 unless picked). A host the
 clip is too big for is dim and says so, with its limit.
 
 - Zipline without a sign-in asks for the server's address; Sign in opens the server's own login in a window of the app,
   which closes by itself once the account's upload token is fetched. The upload then starts. The token is
   kept in Windows Credential Manager; a sign-in given up or failed leaves the last one working. `⋯` on the Zipline row:
-  Change server, Sign out.
+  Change server (signs in, uploads nothing), Sign out. `⋯` is as tall as its row.
 - A **Shared** section, above the foot and only when it holds something: the upload, then the clip's links, newest first.
 - Uploading: the host, percent and time left, a thin green bar, cancel. At 100% it reads "Getting the link ready" until
-  the link opens, since Zipline answers before it has joined a file sent in parts; only then is the link copied, its
-  copy icon a green check.
+  the link opens, since Zipline answers before it has joined a file sent in parts.
+- A link is copied on a click only: an upload can take hours, and the clipboard must not change under the user. The
+  copy icon turns into a green check, which stays on the last link copied; a copy that fails says so on History's
+  error line.
+- A shared clip can be shared again: a second link.
+- An upload that ends, finished or failed, shows the page's toast on any tab: "“Photo finish” uploaded to Zipline", or
+  "Couldn't upload …" with no reason, since the clip has it. A cancelled one says nothing. Without the focus the taskbar
+  button flashes instead, and one toast tells of all that ended when the focus comes back, red only when all failed.
+- A copied link shows "Link copied". An error toast has a warning sign; the trash can is Discard's.
 - One upload at a time, beside the encodes; the next clip's reads "Waiting". Closing the app drops them; a new try starts
   from zero.
 - Failed: the reason in red, Try again and Remove. A refused token: "You were signed out", Sign in again.
 - A link is stored once it opens; after 10 minutes without, the upload fails. An upload whose clip is encoded again
   or deleted under it fails too, and holds up neither.
-- A link stays when its clip is encoded again or deleted: the host keeps the old file. An expired Litterbox link goes.
+- A link stays when its clip is encoded again or deleted: the host keeps the old file (a deleted clip's failed upload
+  can only be removed). An expired Litterbox link goes.
 
 ## Which stage builds what
 

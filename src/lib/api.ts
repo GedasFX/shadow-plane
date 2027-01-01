@@ -115,6 +115,9 @@ export type UploadProgress = { id: number; sent: number; total: number; left_s: 
 // the list with its link stored); `upload-progress` comes at most 4 a second.
 export const UPLOADS_CHANGED = "uploads-changed";
 export const UPLOAD_PROGRESS = "upload-progress";
+// An upload finished or failed; a cancelled one says nothing. `name` is the clip's title or file name.
+export const UPLOAD_ENDED = "upload-ended";
+export type Ended = { name: string; failed: boolean };
 
 export type Link = { url: string; created_at: string };
 
